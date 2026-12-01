@@ -47,8 +47,8 @@ new class extends Component
         $jastiper = Auth::guard('jastiper')->user();
         
         $this->radius_km = floatval($jastiper->radius_km ?? 5.00);
-        $this->current_lat = floatval($jastiper->current_lat ?? -7.9839);
-        $this->current_lng = floatval($jastiper->current_lng ?? 112.6214);
+        $this->current_lat = floatval($jastiper->current_lat ?? $jastiper->wilayah?->center_coordinates['lat'] ?? -7.9839);
+        $this->current_lng = floatval($jastiper->current_lng ?? $jastiper->wilayah?->center_coordinates['lng'] ?? 112.6214);
 
         // Jika jastiper sudah memiliki koordinat, otomatis cari dan sinkronkan wilayah terdekat
         if ($jastiper->current_lat && $jastiper->current_lng) {
@@ -102,6 +102,7 @@ new class extends Component
         $nearest = Wilayah::findNearest($this->current_lat, $this->current_lng);
         if ($nearest) {
             $this->wilayah_id = $nearest->id;
+            $this->wilayah_list = Wilayah::where('is_active', true)->get();
             $this->dispatch('wilayah-auto-detected', [
                 'id' => $nearest->id,
                 'name' => $nearest->name,
@@ -158,6 +159,7 @@ new class extends Component
             $nearest = Wilayah::findNearest($this->current_lat, $this->current_lng);
             if ($nearest) {
                 $this->wilayah_id = $nearest->id;
+                $this->wilayah_list = Wilayah::where('is_active', true)->get();
             }
 
             $jastiper->update([

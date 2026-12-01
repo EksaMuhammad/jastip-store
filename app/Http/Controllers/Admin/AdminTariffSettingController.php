@@ -81,6 +81,8 @@ class AdminTariffSettingController extends Controller
             'platform_commission_percent' => 'required|numeric|min:0|max:100',
             'merchant_markup_percent' => 'nullable|numeric|min:0|max:100',
             'payment_deadline_minutes' => 'required|numeric|min:1',
+            'order_processing_timeout_minutes' => 'nullable|numeric|min:5',
+            'order_search_timeout_minutes' => 'nullable|numeric|min:5',
             'min_topup_amount' => 'required|numeric|min:1000',
 
             'insurance_enabled' => 'nullable|in:0,1',
@@ -90,6 +92,13 @@ class AdminTariffSettingController extends Controller
 
         if (!isset($validated['merchant_markup_percent']) || $validated['merchant_markup_percent'] === null) {
             $validated['merchant_markup_percent'] = (float) $this->tariffService->get('merchant_markup_percent', 10);
+        }
+
+        if (!isset($validated['order_processing_timeout_minutes']) || $validated['order_processing_timeout_minutes'] === null) {
+            $validated['order_processing_timeout_minutes'] = (int) $this->tariffService->get('order_processing_timeout_minutes', 60);
+        }
+        if (!isset($validated['order_search_timeout_minutes']) || $validated['order_search_timeout_minutes'] === null) {
+            $validated['order_search_timeout_minutes'] = (int) $this->tariffService->get('order_search_timeout_minutes', 60);
         }
 
         if (!isset($validated['insurance_min_order_threshold']) || $validated['insurance_min_order_threshold'] === null) {

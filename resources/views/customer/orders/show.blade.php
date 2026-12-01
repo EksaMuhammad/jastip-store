@@ -56,9 +56,52 @@
         setTimeout(() => this.copied = false, 2500);
     },
     showInvoiceModal: false,
+    invoiceModalModel: 'faktur',
     copiedShare: false,
+    toastMessage: 'Tautan nota berhasil disalin!',
     shareOrder() {
         this.showInvoiceModal = true;
+    },
+    switchInvoiceModel(model) {
+        this.invoiceModalModel = model;
+    },
+    shareInvoiceAsImage(event) {
+        if ({{ in_array(strtolower($order->status), ['dibatalkan', 'cancelled', 'batal']) ? 'true' : 'false' }}) {
+            this.toastMessage = '🚫 Pesanan telah dibatalkan. Struk tidak dapat dibagikan atau disimpan.';
+            this.copiedShare = true;
+            setTimeout(() => this.copiedShare = false, 3500);
+            return;
+        }
+        const btn = event ? (event.currentTarget || event.target) : null;
+        if (this.invoiceModalModel === 'struk') {
+            window.shareReceiptElementAsImage({
+                elementId: 'thermal-receipt-sheet',
+                targetWidth: 384,
+                fileName: 'Struk-Kasir-JastipKuy-ORD-{{ str_pad($order->id, 5, '0', STR_PAD_LEFT) }}.png',
+                title: 'Struk Kasir JastipKuy #{{ $order->id }}',
+                text: 'Berikut foto struk belanja resmi pesanan JastipKuy #{{ $order->id }}',
+                btn: btn,
+                onToast: (msg) => {
+                    this.toastMessage = msg;
+                    this.copiedShare = true;
+                    setTimeout(() => this.copiedShare = false, 3500);
+                }
+            });
+        } else {
+            window.shareReceiptElementAsImage({
+                elementId: 'invoice-receipt-sheet',
+                targetWidth: 720,
+                fileName: 'Nota-JastipKuy-ORD-{{ str_pad($order->id, 5, '0', STR_PAD_LEFT) }}.png',
+                title: 'Nota Transaksi JastipKuy #{{ $order->id }}',
+                text: 'Berikut foto bukti nota transaksi resmi pesanan JastipKuy #{{ $order->id }}',
+                btn: btn,
+                onToast: (msg) => {
+                    this.toastMessage = msg;
+                    this.copiedShare = true;
+                    setTimeout(() => this.copiedShare = false, 3500);
+                }
+            });
+        }
     },
     shareInvoiceLink() {
         const shareUrl = '{{ $order->public_receipt_url }}';
@@ -98,9 +141,10 @@
         }
     },
     showHelp: false,
+    showCancelModal: false,
     previewImage: null,
     previewTitle: ''
-}" x-init="$watch('showInvoiceModal', val => { document.body.style.overflow = val ? 'hidden' : ''; })" @order-price-adjusted.window="setTimeout(() => window.location.reload(), 1000)">
+}" x-init="$watch('showInvoiceModal', val => { document.body.style.overflow = val ? 'hidden' : ''; }); $watch('showCancelModal', val => { document.body.style.overflow = val ? 'hidden' : ''; })" @order-price-adjusted.window="setTimeout(() => window.location.reload(), 1000)">
 
     <!-- Mobile-First Header (Inspired by ShopeeFood Reference) -->
     <div class="sticky top-0 z-40 bg-white border-b border-slate-100 shadow-xs w-full overflow-x-hidden">
@@ -337,13 +381,67 @@
             </div>
         </div>
         @elseif($isCancelled)
-        <div class="bg-slate-100 border border-slate-200 rounded-2xl p-3.5 flex items-start gap-3 shadow-2xs">
-            <span class="text-xl shrink-0">🚫</span>
+        <div class="bg-rose-50/70 border border-rose-200 rounded-2xl p-4 flex items-start gap-3 shadow-2xs">
+            <span class="text-xl shrink-0">{{ $order->cancelled_by_role === 'system' ? '⏳' : '🚫' }}</span>
             <div class="min-w-0 flex-1">
-                <p class="text-xs font-extrabold text-slate-900">Pesanan Telah Dibatalkan</p>
-                <p class="text-[11px] text-slate-600 mt-0.5">
+                <div class="flex items-center gap-1.5 mb-0.5">
+                    <span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full {{ $order->cancelled_by_role === 'system' ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-700' }}">
+                        {{ $order->cancelled_by_role === 'system' ? 'Batas Waktu Habis' : 'Dibatalkan' }}
+                    </span>
+                    <p class="text-xs font-extrabold text-slate-900">
+                        {{ $order->cancelled_by_role === 'system' ? 'Pencarian Jastiper Kedaluwarsa' : 'Pesanan Telah Dibatalkan' }}
+                    </p>
+                </div>
+                <p class="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
                     {{ $order->cancellation_reason ?: 'Pesanan telah dibatalkan sesuai ketentuan layanan.' }}
                 </p>
+                @if($order->cancellationLog && $order->cancellationLog->total_refund > 0)
+                <div class="mt-2.5 bg-emerald-50 text-emerald-800 text-[11px] font-bold p-2.5 rounded-xl border border-emerald-200/80 flex items-center justify-between">
+                    <span>✓ Dana refund telah dikembalikan ke Saldo Dompet</span>
+                    <span class="font-black text-xs">Rp {{ number_format($order->cancellationLog->total_refund, 0, ',', '.') }}</span>
+                </div>
+                @endif
+            </div>
+        </div>
+        @elseif(in_array($order->status, ['menunggu_tawaran', 'ada_tawaran']))
+        <!-- CARD: Info Batas Waktu Pencarian & Aksi Perluas / Batalkan -->
+        <div class="bg-amber-50/80 border border-amber-200 rounded-2xl p-4 shadow-2xs space-y-3">
+            <div class="flex items-start gap-3">
+                <div class="w-9 h-9 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center text-lg shrink-0">
+                    🔎
+                </div>
+                <div class="min-w-0 flex-1">
+                    <div class="flex items-center justify-between gap-1 flex-wrap">
+                        <span class="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500 text-white">
+                            Mencari Jastiper
+                        </span>
+                        @if(isset($searchRemainingMinutes) && $searchRemainingMinutes > 0)
+                            <span class="text-[10px] font-mono font-bold text-amber-800 bg-amber-200/70 px-2 py-0.5 rounded-full">
+                                Auto-batal: {{ $searchRemainingMinutes }} menit lagi
+                            </span>
+                        @endif
+                    </div>
+                    <p class="text-xs font-extrabold text-amber-950 mt-1">Sedang Mencari Mitra Jastiper Terdekat</p>
+                    <p class="text-[11px] text-amber-900/80 mt-0.5 leading-relaxed">
+                        Pesanan ini disiarkan ke mitra jastiper terdekat. Jika dalam 1 jam belum menemukan jastiper, pesanan akan <strong>otomatis dibatalkan sistem</strong>. Anda juga dapat memperluas radius pencarian atau membatalkan pesanan sekarang.
+                    </p>
+                </div>
+            </div>
+
+            <!-- Aksi Perluas Radius & Batalkan -->
+            <div class="grid grid-cols-2 gap-2 pt-1 border-t border-amber-200/60">
+                <form action="{{ route('customer.orders.expand-radius', $order->id) }}" method="POST">
+                    @csrf
+                    <button type="submit" class="w-full bg-sky-600 hover:bg-sky-700 active:scale-98 text-white font-bold text-xs py-2.5 rounded-xl transition shadow-xs flex items-center justify-center gap-1.5">
+                        <span>📡</span> Perluas Radius
+                    </button>
+                </form>
+                <form action="{{ route('customer.orders.cancel', $order->id) }}" method="POST" onsubmit="return confirm('Apakah Anda yakin ingin membatalkan pesanan ini?')">
+                    @csrf
+                    <button type="submit" class="w-full bg-white hover:bg-slate-100 active:scale-98 text-slate-600 border border-slate-300 font-bold text-xs py-2.5 rounded-xl transition shadow-2xs flex items-center justify-center gap-1.5">
+                        <span>✕</span> Batalkan
+                    </button>
+                </form>
             </div>
         </div>
         @endif
@@ -399,11 +497,12 @@
                                 'class' => 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                             ];
                         } elseif ($isStopCurrent) {
+                            $isOtw = in_array($st['status'] ?? '', ['menuju_lokasi', 'otw_belanja']);
                             $stopTimeBadge = [
                                 'type' => 'active',
-                                'label' => 'Mulai ' . $order->updated_at->format('H:i') . ' WIB',
-                                'sub' => 'Sedang Diproses',
-                                'class' => 'bg-rose-100 text-rose-700 border border-rose-200'
+                                'label' => !empty($st['started_at']) ? date('H:i', strtotime($st['started_at'])) . ' WIB' : 'Mulai ' . $order->updated_at->format('H:i') . ' WIB',
+                                'sub' => $isOtw ? 'Menuju Lokasi Toko' : 'Siap Berangkat',
+                                'class' => $isOtw ? 'bg-amber-100 text-amber-800 border border-amber-200' : 'bg-rose-100 text-rose-700 border border-rose-200'
                             ];
                         } else {
                             $estTime = $order->created_at->addMinutes(($mIdx + 1) * 15);
@@ -633,7 +732,7 @@
                         @elseif(in_array($order->status, ['diproses', 'deal']))
                             <span class="text-[10px] font-bold font-mono text-rose-700 shrink-0 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-md flex items-center gap-1">
                                 <span class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse"></span>
-                                Sedang Belanja
+                                {{ $order->hasStartedPickup() ? 'Menuju Toko / Lokasi' : 'Persiapan Belanja' }}
                             </span>
                         @else
                             <span class="text-[10px] font-mono text-slate-400 shrink-0 bg-slate-100 px-2 py-0.5 rounded-md">
@@ -733,6 +832,9 @@
             <!-- Item List -->
             <div class="space-y-3 divide-y divide-slate-50">
                 @if($items->isNotEmpty())
+                    @php
+                        $fareBreakdown = $order->getItemDeliveryFareBreakdown();
+                    @endphp
                     @foreach($items as $item)
                         @php
                             $itemPrice = $item->actual_price ?: $item->estimated_price;
@@ -740,6 +842,8 @@
                             $itemAdj = $item->priceAdjustment;
                             $hasApprovedAdj = $itemAdj && $itemAdj->status === 'approved';
                             $hasPendingAdj = $itemAdj && $itemAdj->status === 'pending';
+                            $itemFareInfo = $fareBreakdown[$item->id] ?? null;
+                            $itemDeliveryFare = $itemFareInfo['fare'] ?? 0;
                         @endphp
                         <div class="pt-2.5 first:pt-0 flex items-start gap-3 min-w-0">
                             <!-- Thumbnail -->
@@ -789,6 +893,20 @@
                                             <p class="text-[10px] text-slate-400 mt-0.5 line-clamp-2 italic break-words">
                                                 Catatan: {{ $item->notes }}
                                             </p>
+                                        @endif
+
+                                        <!-- Rincian Porsi Ongkir Per Item -->
+                                        @if($itemDeliveryFare > 0)
+                                            <div class="mt-1 flex flex-wrap items-center gap-1.5">
+                                                <span class="inline-flex items-center gap-1 text-[9.5px] font-bold text-rose-700 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-md">
+                                                    <span>🚚</span> Porsi Ongkir: Rp{{ number_format($itemDeliveryFare, 0, ',', '.') }}
+                                                </span>
+                                                @if(!empty($itemFareInfo['store_name']))
+                                                    <span class="inline-flex items-center gap-1 text-[9px] font-medium text-slate-600 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded-md">
+                                                        <span>🏪</span> {{ $itemFareInfo['store_name'] }}
+                                                    </span>
+                                                @endif
+                                            </div>
                                         @endif
                                     </div>
                                     <div class="text-right shrink-0">
@@ -1014,14 +1132,14 @@
         </div>
         @endif
 
-        <!-- Foto Bukti dari Jastiper (Proof of Pickup & Delivery) -->
-        @if($order->pickup_photo || $order->delivery_photo)
+        <!-- Foto Bukti dari Jastiper (Proof of Pickup, Delivery & Receipt) -->
+        @if($order->pickup_photo || $order->delivery_photo || $order->receipt_photo)
         <div class="bg-white rounded-2xl p-4 border border-slate-100 shadow-xs space-y-3">
             <h2 class="font-extrabold text-sm text-slate-900 tracking-tight flex items-center gap-1.5">
                 <svg class="w-4 h-4 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                 <span>Foto Bukti dari Jastiper</span>
             </h2>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="grid grid-cols-1 {{ ($order->receipt_photo || ($order->pickup_photo && $order->delivery_photo)) ? 'sm:grid-cols-2 lg:grid-cols-3' : 'sm:grid-cols-2' }} gap-3">
                 @if($order->pickup_photo)
                     <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
                         <span class="text-[10px] font-bold text-slate-700 uppercase tracking-wider block">1. Foto Barang di Toko</span>
@@ -1037,9 +1155,9 @@
                 @endif
                 @if($order->delivery_photo)
                     <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-                        <span class="text-[10px] font-bold text-slate-700 uppercase tracking-wider block">2. Foto Bukti Serah Terima</span>
+                        <span class="text-[10px] font-bold text-slate-700 uppercase tracking-wider block">2. Foto Pesanan Diantar Selesai</span>
                         <div class="relative group rounded-lg overflow-hidden border border-slate-200 bg-slate-900 h-36">
-                            <img src="{{ Storage::url($order->delivery_photo) }}" alt="Foto Serah Terima" class="w-full h-full object-cover">
+                            <img src="{{ Storage::url($order->delivery_photo) }}" alt="Foto Pesanan Diantar Selesai" class="w-full h-full object-cover">
                             <a href="{{ Storage::url($order->delivery_photo) }}" target="_blank" class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold gap-1">
                                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
                                 <span>Perbesar</span>
@@ -1048,26 +1166,110 @@
                         <span class="text-[9.5px] text-slate-400 font-mono block">Tiba: {{ $order->delivery_time ? $order->delivery_time->format('d M, H:i') . ' WIB' : 'Tercatat' }}</span>
                     </div>
                 @endif
+                @if($order->receipt_photo)
+                    <div class="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-1.5">
+                        <span class="text-[10px] font-bold text-amber-800 uppercase tracking-wider block">3. Foto Nota Akhir Toko</span>
+                        <div class="relative group rounded-lg overflow-hidden border border-amber-200 bg-slate-900 h-36">
+                            <img src="{{ Storage::url($order->receipt_photo) }}" alt="Foto Nota Akhir Toko" class="w-full h-full object-cover">
+                            <a href="{{ Storage::url($order->receipt_photo) }}" target="_blank" class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold gap-1">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
+                                <span>Perbesar Nota</span>
+                            </a>
+                        </div>
+                        <span class="text-[9.5px] text-amber-700 font-mono block">Nominal Nota: Rp {{ number_format((float) ($order->actual_items_total ?? 0), 0, ',', '.') }}</span>
+                    </div>
+                @endif
             </div>
+
+            @if($order->actual_items_total !== null)
+                @php
+                    $prepaidBarang = (float) ($order->prepaid_items_total ?? 0);
+                    $actualNota = (float) $order->actual_items_total;
+                    $diffNota = (float) ($order->price_difference ?? ($actualNota - $prepaidBarang));
+                    $accStatus = $order->customer_settlement_status;
+                @endphp
+                <div class="mt-3 p-3.5 rounded-xl border {{ $order->settlement_type === 'cash_addition' ? 'bg-amber-50 border-amber-200' : ($order->settlement_type === 'refund' ? 'bg-emerald-50 border-emerald-200' : 'bg-slate-50 border-slate-200') }}">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                        <span class="text-xs font-extrabold text-slate-900">Verifikasi Nota Akhir Toko</span>
+                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full {{ $accStatus === 'approved' || $accStatus === 'auto_approved' ? 'bg-emerald-100 text-emerald-700' : ($accStatus === 'disputed' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800') }}">
+                            @if($accStatus === 'approved')
+                                Disetujui Customer (ACC)
+                            @elseif($accStatus === 'auto_approved')
+                                Auto-ACC Sistem (24 Jam)
+                            @elseif($accStatus === 'disputed')
+                                Ditolak / Dilaporkan Customer
+                            @else
+                                Menunggu ACC Customer
+                            @endif
+                        </span>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                        <div class="bg-white/80 rounded-lg p-2 border border-slate-200/70">
+                            <span class="text-[10px] text-slate-500 block">Estimasi Dibayar Awal</span>
+                            <span class="font-bold text-slate-900">Rp {{ number_format($prepaidBarang, 0, ',', '.') }}</span>
+                        </div>
+                        <div class="bg-white/80 rounded-lg p-2 border border-slate-200/70">
+                            <span class="text-[10px] text-slate-500 block">Nominal Total Nota Akhir</span>
+                            <span class="font-bold text-slate-900">Rp {{ number_format($actualNota, 0, ',', '.') }}</span>
+                        </div>
+                        <div class="bg-white/80 rounded-lg p-2 border border-slate-200/70">
+                            @if($order->settlement_type === 'cash_addition')
+                                <span class="text-[10px] text-amber-700 font-bold block">Penambahan Harga Secara Cash</span>
+                                <span class="font-extrabold text-amber-800">+ Rp {{ number_format(abs($diffNota), 0, ',', '.') }}</span>
+                            @elseif($order->settlement_type === 'refund')
+                                <span class="text-[10px] text-emerald-700 font-bold block">Dikembalikan ke Dompet</span>
+                                <span class="font-extrabold text-emerald-700">Rp {{ number_format(abs($diffNota), 0, ',', '.') }}</span>
+                            @else
+                                <span class="text-[10px] text-slate-500 block">Selisih Harga</span>
+                                <span class="font-bold text-slate-700">Rp 0 (Sesuai Estimasi)</span>
+                            @endif
+                        </div>
+                    </div>
+                    @if($order->settlement_type === 'cash_addition')
+                        <p class="text-[11px] text-amber-800 mt-2 font-medium">Nota lebih besar dari pembayaran awal. Selisih <strong>Rp {{ number_format(abs($diffNota), 0, ',', '.') }}</strong> dibayarkan secara tunai (cash) ke Jastiper saat serah terima jika nominal nota sudah sesuai.</p>
+                    @elseif($order->settlement_type === 'refund')
+                        <p class="text-[11px] text-emerald-800 mt-2 font-medium">Nota lebih kecil dari pembayaran awal. Sisa dana <strong>Rp {{ number_format(abs($diffNota), 0, ',', '.') }}</strong> otomatis dikembalikan ke Dompet Customer setelah Anda klik ACC Nota &amp; Selesai.</p>
+                    @endif
+                </div>
+            @endif
         </div>
         @endif
 
         <!-- Bottom Contextual Action Buttons -->
         <div class="pt-2 space-y-2">
-            <!-- Tombol Cetak / Unduh Nota Invoice -->
-            <a href="{{ route('customer.orders.invoice', $order->id) }}" target="_blank" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs py-3 rounded-xl transition tracking-wide shadow-sm flex items-center justify-center gap-2">
-                <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
-                <span>Cetak / Unduh Nota Invoice</span>
-            </a>
+            @if(in_array(strtolower($order->status), ['dibatalkan', 'cancelled', 'batal']))
+                <div class="p-3 bg-rose-50 border border-rose-200 rounded-xl text-center text-xs font-bold text-rose-700">
+                    Pesanan Dibatalkan • Struk / Nota Tidak Tersedia
+                </div>
+            @else
+                <!-- Pilihan 2 Model Cetak: Faktur A4 & Struk Kasir (POS) -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <a href="{{ route('customer.orders.invoice', $order->id) }}?format=faktur" target="_blank" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs py-3 px-3 rounded-xl transition tracking-wide shadow-sm flex items-center justify-center gap-2">
+                        <svg class="w-4 h-4 text-rose-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                        <span>Cetak Faktur (A4 / PDF)</span>
+                    </a>
+                    <a href="{{ route('customer.orders.invoice', $order->id) }}?format=struk" target="_blank" class="w-full bg-white hover:bg-slate-50 text-slate-800 font-extrabold text-xs py-3 px-3 rounded-xl border border-slate-300 transition tracking-wide shadow-xs flex items-center justify-center gap-2">
+                        <svg class="w-4 h-4 text-emerald-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2z"></path></svg>
+                        <span>Cetak Model Struk (Thermal POS)</span>
+                    </a>
+                </div>
+            @endif
 
             @if(in_array($order->status, ['menunggu_tawaran', 'ada_tawaran']))
-                <!-- Batalkan Pesanan (Clean Shopee outline button style) -->
-                <form action="{{ route('customer.orders.cancel', $order->id) }}" method="POST" onsubmit="return confirm('Apakah Anda yakin ingin membatalkan pesanan ini?')">
-                    @csrf
-                    <button type="submit" class="w-full bg-white hover:bg-slate-50 text-slate-400 hover:text-slate-600 font-bold text-xs py-3 rounded-xl border border-slate-200 transition tracking-wide shadow-2xs">
-                        Batalkan Pesanan
-                    </button>
-                </form>
+                <div class="space-y-2">
+                    <form action="{{ route('customer.orders.expand-radius', $order->id) }}" method="POST">
+                        @csrf
+                        <button type="submit" class="w-full bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs py-3 rounded-xl transition tracking-wide shadow-md shadow-sky-600/20 flex items-center justify-center gap-1.5">
+                            <span>📡</span> Perluas Radius Pencarian
+                        </button>
+                    </form>
+                    <form action="{{ route('customer.orders.cancel', $order->id) }}" method="POST" onsubmit="return confirm('Apakah Anda yakin ingin membatalkan pesanan ini?')">
+                        @csrf
+                        <button type="submit" class="w-full bg-white hover:bg-slate-50 text-slate-400 hover:text-slate-600 font-bold text-xs py-2.5 rounded-xl border border-slate-200 transition tracking-wide shadow-2xs">
+                            Batalkan Pesanan
+                        </button>
+                    </form>
+                </div>
             @elseif($order->status === 'menunggu_pembayaran')
                 <div class="space-y-2">
                     <a href="{{ route('customer.orders.payment.page', $order->id) }}" class="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs py-3 rounded-xl block text-center transition tracking-wide shadow-md shadow-rose-600/20">
@@ -1080,14 +1282,62 @@
                         </button>
                     </form>
                 </div>
+            @elseif($order->status === 'diproses')
+                @if(!$order->hasBoughtItems())
+                    <!-- Status Diproses: Jastiper belum membeli barang -->
+                    <div class="space-y-2">
+                        <button type="button" @click="showCancelModal = true" class="w-full bg-white hover:bg-rose-50 active:scale-98 text-rose-600 hover:text-rose-700 font-bold text-xs py-2.5 rounded-xl border border-rose-200 transition tracking-wide shadow-2xs flex items-center justify-center gap-1.5 cursor-pointer">
+                            <svg class="w-4 h-4 text-rose-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                            <span>Batalkan Pesanan</span>
+                        </button>
+                        <p class="text-[10px] text-slate-400 text-center leading-tight">
+                            *Catatan: Pembatalan hanya dapat dilakukan selagi jastiper belum membeli barang di toko. Saldo pembayaran akan dikembalikan 100%.
+                        </p>
+                    </div>
+                @else
+                    <div class="bg-slate-50 border border-slate-200/80 rounded-xl p-3 text-center">
+                        <p class="text-xs font-bold text-slate-700 flex items-center justify-center gap-1.5">
+                            <span>🛍️</span> <span>Barang Sedang Dibeli / Foto Bukti Diunggah</span>
+                        </p>
+                        <p class="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                            Mitra jastiper telah membeli barang di toko (foto bukti pembelian telah terunggah). Pesanan tidak dapat dibatalkan lagi.
+                        </p>
+                    </div>
+                @endif
+            @elseif(in_array($order->status, ['barang_diambil', 'sedang_diantar']))
+                <div class="bg-slate-50 border border-slate-200/80 rounded-xl p-3 text-center">
+                    <p class="text-xs font-bold text-slate-700 flex items-center justify-center gap-1.5">
+                        <span>🛍️</span> <span>Barang Sedang Dibeli / Diantar</span>
+                    </p>
+                    <p class="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                        Mitra jastiper telah membeli/mengambil barang di toko. Pesanan tidak dapat dibatalkan secara sepihak. Hubungi jastiper atau ajukan komplain jika terdapat kendala saat barang tiba.
+                    </p>
+                </div>
             @elseif($order->status === 'tiba_tujuan')
                 <div class="space-y-2">
-                    <form action="{{ route('customer.orders.confirmation', $order->id) }}" method="POST">
-                        @csrf
-                        <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs py-3 rounded-xl transition shadow-md shadow-emerald-600/20">
-                            ✓ Konfirmasi Diterima (Selesai)
-                        </button>
-                    </form>
+                    @if($order->requiresReceiptProofOnDelivery() && $order->actual_items_total !== null)
+                        <form action="{{ route('customer.orders.confirmation', $order->id) }}" method="POST">
+                            @csrf
+                            <input type="hidden" name="settlement_action" value="approve">
+                            <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs py-3 rounded-xl transition shadow-md shadow-emerald-600/20">
+                                ✓ ACC Nota &amp; Konfirmasi Diterima (Selesai)
+                            </button>
+                        </form>
+                        <form action="{{ route('customer.orders.confirmation', $order->id) }}" method="POST">
+                            @csrf
+                            <input type="hidden" name="settlement_action" value="reject">
+                            <button type="submit" class="w-full bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs py-2.5 rounded-xl border border-red-200 transition text-center block shadow-2xs">
+                                ✕ Tolak Nominal Nota (Nominal Tidak Sesuai)
+                            </button>
+                        </form>
+                    @else
+                        <form action="{{ route('customer.orders.confirmation', $order->id) }}" method="POST">
+                            @csrf
+                            <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs py-3 rounded-xl transition shadow-md shadow-emerald-600/20">
+                                ✓ Konfirmasi Diterima (Selesai)
+                            </button>
+                        </form>
+                    @endif
                     <a href="{{ route('customer.orders.report', $order->id) }}" class="w-full bg-white hover:bg-amber-50 text-amber-700 font-bold text-xs py-2.5 rounded-xl border border-amber-300 transition text-center block shadow-2xs">
                         ⚠️ Ada Masalah / Komplain Barang
                     </a>
@@ -1104,6 +1354,63 @@
         </div>
 
     </div>
+
+    <!-- Modal Konfirmasi Pembatalan Pesanan Aktif (Status Diproses / Jastiper Belum Beli Barang) -->
+    @if($order->status === 'diproses')
+    <div x-show="showCancelModal" 
+         x-cloak 
+         class="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/75 backdrop-blur-xs p-0 sm:p-4"
+         @keydown.escape.window="showCancelModal = false">
+        
+        <div class="bg-white rounded-t-3xl sm:rounded-2xl w-full max-w-md p-5 sm:p-6 shadow-2xl border border-slate-100 transition-all"
+             @click.away="showCancelModal = false">
+            
+            <div class="w-12 h-12 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center text-2xl mx-auto mb-3">
+                ⚠️
+            </div>
+
+            <h3 class="text-base font-black text-slate-900 text-center">Batalkan Pesanan Ini?</h3>
+            <p class="text-xs text-slate-600 text-center mt-1 leading-relaxed">
+                Mitra jastiper <strong>belum membeli barang</strong> di toko. Seluruh pembayaran Anda akan <strong>dikembalikan 100% penuh</strong> ke Saldo Dompet Jastip Anda.
+            </p>
+
+            @php
+                $paidAmt = (float) $order->payments()->whereIn('status', ['lunas', 'verified'])->sum('amount');
+                $refundEst = $paidAmt > 0 ? $paidAmt : (float) ($order->downpayment_amount > 0 ? $order->downpayment_amount : ($order->agreed_fare + ($order->total_amount ?: 0)));
+            @endphp
+
+            @if($refundEst > 0)
+            <div class="mt-3.5 bg-emerald-50 border border-emerald-200/80 rounded-xl p-3 flex items-center justify-between">
+                <div>
+                    <p class="text-[10px] font-bold text-emerald-800 uppercase tracking-wider">Estimasi Refund Saldo</p>
+                    <p class="text-xs text-emerald-600">Pengembalian dana 100% penuh</p>
+                </div>
+                <span class="text-sm font-black text-emerald-700">
+                    Rp {{ number_format($refundEst, 0, ',', '.') }}
+                </span>
+            </div>
+            @endif
+
+            <form action="{{ route('customer.orders.cancel', $order->id) }}" method="POST" class="mt-4 space-y-3">
+                @csrf
+                <div>
+                    <label class="block text-[11px] font-bold text-slate-700 mb-1">Alasan Pembatalan (Opsional):</label>
+                    <input type="text" name="reason" placeholder="Contoh: Berubah pikiran / ada kendala mendadak" 
+                           class="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 focus:outline-rose-500 bg-slate-50 focus:bg-white transition">
+                </div>
+
+                <div class="grid grid-cols-2 gap-2 pt-1">
+                    <button type="button" @click="showCancelModal = false" class="w-full bg-slate-100 hover:bg-slate-200 active:scale-98 text-slate-700 font-bold text-xs py-2.5 rounded-xl transition cursor-pointer">
+                        Kembali
+                    </button>
+                    <button type="submit" class="w-full bg-rose-600 hover:bg-rose-700 active:scale-98 text-white font-black text-xs py-2.5 rounded-xl transition shadow-md shadow-rose-600/20 cursor-pointer">
+                        Ya, Batalkan
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+    @endif
 
     <!-- Nota Transaksi Preview Modal (View Nota + Secondary Actions) -->
     <div x-show="showInvoiceModal" 
@@ -1146,62 +1453,105 @@
                 </button>
             </div>
 
-            <!-- Desktop Action Bar (Hidden on Mobile, as Mobile has Sticky Bottom Bar) -->
+            <!-- Desktop Action Bar & Format Switcher (Hidden on Mobile) -->
             <div class="hidden sm:flex px-4 py-2.5 bg-slate-50 border-b border-slate-200/70 items-center justify-between gap-2 shrink-0 z-20">
                 <div class="flex items-center gap-2 flex-1">
-                    <!-- Aksi 1: Bagikan (Web Share API / Salin Link) -->
+                    <!-- Aksi 1: Bagikan Foto Nota / Struk Langsung (File Image/PNG ke WA/Medsos) -->
                     <button type="button" 
-                            @click="shareInvoiceLink()" 
+                            @click="shareInvoiceAsImage($event)" 
                             class="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-rose-600 hover:bg-rose-700 active:scale-95 text-white font-extrabold text-xs rounded-xl shadow-xs transition cursor-pointer">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"></path>
                         </svg>
-                        <span>Bagikan Nota</span>
+                        <span x-text="invoiceModalModel === 'struk' ? 'Bagikan Foto Struk' : 'Bagikan Foto Nota'">Bagikan Foto Nota</span>
                     </button>
 
-                    <!-- Aksi 2: Cetak / Simpan PDF -->
-                    <a href="{{ $order->public_receipt_url }}?print=1" 
+                    <!-- Aksi 2: Salin Link Nota / Struk -->
+                    <button type="button" 
+                            @click="shareInvoiceLink()" 
+                            class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-100 active:scale-95 text-slate-700 font-extrabold text-xs rounded-xl border border-slate-200 shadow-xs transition cursor-pointer">
+                        <svg class="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"></path></svg>
+                        <span>Salin Link</span>
+                    </button>
+
+                    <!-- Aksi 3: Cetak / Simpan PDF Sesuai Format Pilihan -->
+                    <a :href="'{{ $order->public_receipt_url }}?print=1&format=' + invoiceModalModel" 
                        target="_blank" 
                        class="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white font-extrabold text-xs rounded-xl shadow-xs transition">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path>
                         </svg>
-                        <span>Cetak / PDF</span>
+                        <span x-text="invoiceModalModel === 'struk' ? 'Cetak Struk Kasir' : 'Cetak / PDF'">Cetak / PDF</span>
                     </a>
                 </div>
 
-                <span class="text-[11px] text-slate-500 font-medium">
-                    Tautan read-only siap dibagikan ke siapapun tanpa perlu login.
-                </span>
+                <!-- Tab Switcher Model Cetak (Faktur vs Struk) -->
+                <div class="inline-flex p-1 bg-slate-200/90 rounded-xl items-center gap-1 text-[11px] font-bold">
+                    <button type="button" @click="switchInvoiceModel('faktur')"
+                        class="px-2.5 py-1 rounded-lg transition"
+                        :class="invoiceModalModel === 'faktur' ? 'bg-white text-slate-900 shadow-xs font-black' : 'text-slate-600 hover:text-slate-900'">
+                        📄 Faktur A4
+                    </button>
+                    <button type="button" @click="switchInvoiceModel('struk')"
+                        class="px-2.5 py-1 rounded-lg transition"
+                        :class="invoiceModalModel === 'struk' ? 'bg-white text-slate-900 shadow-xs font-black' : 'text-slate-600 hover:text-slate-900'">
+                        🧾 Struk Kasir (POS)
+                    </button>
+                </div>
             </div>
 
-            <!-- Toast Link Disalin di dalam Modal -->
+            <!-- Mobile Format Switcher Tab -->
+            <div class="flex sm:hidden px-3 py-2 bg-slate-50 border-b border-slate-200 items-center justify-center gap-1 shrink-0 z-20">
+                <div class="w-full grid grid-cols-2 p-1 bg-slate-200/80 rounded-xl text-[10px] font-bold">
+                    <button type="button" @click="switchInvoiceModel('faktur')"
+                        class="py-1 px-2 rounded-lg text-center transition"
+                        :class="invoiceModalModel === 'faktur' ? 'bg-white text-slate-900 shadow-xs font-black' : 'text-slate-600'">
+                        📄 Faktur Formal
+                    </button>
+                    <button type="button" @click="switchInvoiceModel('struk')"
+                        class="py-1 px-2 rounded-lg text-center transition"
+                        :class="invoiceModalModel === 'struk' ? 'bg-white text-slate-900 shadow-xs font-black' : 'text-slate-600'">
+                        🧾 Struk Kasir
+                    </button>
+                </div>
+            </div>
+
+            <!-- Toast Link / Foto Disalin di dalam Modal -->
             <div x-show="copiedShare" x-transition.opacity class="bg-emerald-600 text-white text-[11px] font-bold px-4 py-2 text-center flex items-center justify-center gap-1.5 shrink-0 z-20">
                 <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"></path></svg>
-                <span>Tautan nota read-only berhasil disalin! Siap dibagikan tanpa perlu login.</span>
+                <span x-text="toastMessage"></span>
             </div>
 
-            <!-- Modal Body: Nota Sheet Lengkap (Scrollable Flex Item dengan min-h-0) -->
+            <!-- Modal Body: Pratinjau Model Sesuai Pilihan (Scrollable Flex Item dengan min-h-0) -->
             <div class="overflow-y-auto p-3 sm:p-5 bg-slate-100/70 flex-1 min-h-0 overscroll-contain">
-                @include('customer.orders.partials.invoice-sheet', [
-                    'order' => $order,
-                    'customer' => $customer ?? $order->customer,
-                    'latestPayment' => $latestPayment ?? $order->payments->first()
-                ])
+                <div x-show="invoiceModalModel === 'faktur'">
+                    @include('customer.orders.partials.invoice-sheet', [
+                        'order' => $order,
+                        'customer' => $customer ?? $order->customer,
+                        'latestPayment' => $latestPayment ?? $order->payments->first()
+                    ])
+                </div>
+                <div x-show="invoiceModalModel === 'struk'" style="display: none;">
+                    @include('customer.orders.partials.thermal-receipt-sheet', [
+                        'order' => $order,
+                        'customer' => $customer ?? $order->customer,
+                        'latestPayment' => $latestPayment ?? $order->payments->first()
+                    ])
+                </div>
             </div>
 
             <!-- Modal Footer (Mobile Sticky Action Bar - Selalu Muncul di Bawah) -->
             <div class="p-3 bg-white border-t border-slate-200 flex sm:hidden items-center gap-2 shrink-0 z-30 shadow-lg">
                 <button type="button" 
-                        @click="shareInvoiceLink()" 
+                        @click="shareInvoiceAsImage($event)" 
                         class="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 active:scale-95 text-white font-extrabold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"></path></svg>
-                    <span>Bagikan Nota</span>
+                    <span x-text="invoiceModalModel === 'struk' ? 'Bagikan Struk' : 'Bagikan Nota'">Bagikan Foto Nota</span>
                 </button>
-                <a href="{{ $order->public_receipt_url }}?print=1" 
+                <a :href="'{{ $order->public_receipt_url }}?print=1&format=' + invoiceModalModel" 
                    target="_blank" 
                    class="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl flex items-center justify-center shadow-xs">
-                    <span>PDF</span>
+                    <span x-text="invoiceModalModel === 'struk' ? 'Cetak' : 'PDF'">PDF</span>
                 </a>
                 <button type="button" 
                         @click="showInvoiceModal = false" 

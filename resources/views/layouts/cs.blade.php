@@ -40,13 +40,13 @@
     </style>
     @yield('styles')
 </head>
-<body class="bg-[#F3F4F6] text-slate-800 antialiased selection:bg-slate-900 selection:text-white min-h-screen flex flex-col">
+<body class="bg-[#F3F4F6] text-slate-800 antialiased selection:bg-slate-900 selection:text-white min-h-screen flex flex-col lg:flex-row">
 
     <!-- CS DESK SIDEBAR -->
     @include('layouts.cs-sidebar')
 
     <!-- MAIN WORKSPACE -->
-    <div class="flex-1 flex flex-col min-w-0 min-h-screen @yield('workspace-overflow', '')">
+    <div class="flex-1 flex flex-col min-w-0 @yield('workspace-height', 'min-h-screen') @yield('workspace-overflow', '')">
         @yield('content')
     </div>
 

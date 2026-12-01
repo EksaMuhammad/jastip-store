@@ -58,6 +58,9 @@ class CustomerSupportLiveChatTest extends TestCase
         $response->assertSee('Customer Support');
         $response->assertSee('Online • Siap Membantu');
         $response->assertSee('Pusat Layanan');
+        $response->assertSee('bindViewport');
+        $response->assertSee('safe-area-inset-bottom');
+        $response->assertSee('interactive-widget=resizes-content');
     }
 
     public function test_guest_cannot_access_support_chat()

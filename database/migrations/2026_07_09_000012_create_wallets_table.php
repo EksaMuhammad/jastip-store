@@ -10,7 +10,7 @@ return new class extends Migration
     {
         Schema::create('wallets', function (Blueprint $table) {
             $table->id();
-            $table->enum('owner_role', ['customer', 'jastiper']);
+            $table->enum('owner_role', ['customer', 'jastiper', 'merchant', 'admin']);
             $table->unsignedBigInteger('owner_id');
             $table->decimal('balance', 12, 2)->default(0.00);
             $table->timestamps();

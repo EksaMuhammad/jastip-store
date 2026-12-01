@@ -17,6 +17,8 @@ class Customer extends Authenticatable
         'password',
         'otp_code',
         'otp_expires_at',
+        'last_active_at',
+        'is_online',
     ];
 
     protected $hidden = [
@@ -26,6 +28,8 @@ class Customer extends Authenticatable
 
     protected $casts = [
         'otp_expires_at' => 'datetime',
+        'last_active_at' => 'datetime',
+        'is_online' => 'boolean',
     ];
 
     public function orders()
@@ -71,5 +75,10 @@ class Customer extends Authenticatable
     public function supportMessages()
     {
         return $this->hasMany(SupportMessage::class, 'customer_id');
+    }
+
+    public function pushSubscriptions()
+    {
+        return $this->morphMany(PushSubscription::class, 'subscribable');
     }
 }

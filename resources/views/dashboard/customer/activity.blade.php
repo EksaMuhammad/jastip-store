@@ -16,7 +16,16 @@
         
         init() {
             this.fetchOrders();
-            this.pollHandle = setInterval(() => this.fetchOrders(true), 6000);
+            this.pollHandle = setInterval(() => {
+                if (document.hidden) return;
+                this.fetchOrders(true);
+            }, 10000);
+
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden) {
+                    this.fetchOrders(true);
+                }
+            });
         },
         
         async fetchOrders(silent = false) {

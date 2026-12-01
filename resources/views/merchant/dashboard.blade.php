@@ -42,37 +42,72 @@
         </div>
     </div>
 
-    <!-- Quick Stats -->
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div class="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-sm flex items-center justify-between">
+    @if($merchant->isConfiguredAndActive())
+    <!-- Tambahan Card Finansial Toko Aktif (2 Kolom Compact) -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <!-- Card 1: Saldo Dompet Toko -->
+        <div class="bg-gradient-to-br from-emerald-500/10 via-white to-white p-3.5 sm:p-4 rounded-2xl border border-emerald-300 shadow-2xs flex items-center justify-between">
             <div>
-                <p class="text-xs text-slate-400 font-bold uppercase tracking-wider">Total Produk</p>
-                <p class="text-2xl font-black text-slate-800 mt-1">{{ $totalProducts }}</p>
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[9px] font-black uppercase tracking-wider">
+                    Dompet Toko
+                </span>
+                <p class="text-[11px] text-slate-500 font-bold uppercase tracking-wider mt-1.5">Saldo Aktif Merchant</p>
+                <p class="text-xl sm:text-2xl font-black text-slate-900 mt-0.5">Rp{{ number_format($walletBalance, 0, ',', '.') }}</p>
+                <p class="text-[10px] text-slate-400 mt-0.5">Otomatis masuk dari pesanan selesai</p>
+            </div>
+            <div class="w-10 h-10 rounded-xl bg-emerald-500 text-white flex items-center justify-center text-lg shadow-sm shadow-emerald-500/20">
+                💰
+            </div>
+        </div>
+
+        <!-- Card 2: Total Akumulasi Penjualan -->
+        <div class="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
+            <div>
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[9px] font-black uppercase tracking-wider">
+                    Total Penjualan
+                </span>
+                <p class="text-[11px] text-slate-500 font-bold uppercase tracking-wider mt-1.5">Omset Pesanan Selesai</p>
+                <p class="text-xl sm:text-2xl font-black text-slate-900 mt-0.5">Rp{{ number_format($totalSalesIncome, 0, ',', '.') }}</p>
+                <p class="text-[10px] text-slate-400 mt-0.5">{{ $completedSalesCount }} pesanan sukses terlayani</p>
+            </div>
+            <div class="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center text-lg">
+                📈
+            </div>
+        </div>
+    </div>
+    @endif
+
+    <!-- Quick Stats Produk (Compact) -->
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+        <div class="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
+            <div>
+                <p class="text-[11px] text-slate-400 font-bold uppercase tracking-wider">Total Produk</p>
+                <p class="text-xl sm:text-2xl font-black text-slate-800 mt-0.5">{{ $totalProducts }}</p>
                 <p class="text-[10px] text-slate-400 mt-0.5">Semua item terdaftar</p>
             </div>
-            <div class="w-12 h-12 rounded-2xl bg-slate-100 flex items-center justify-center text-slate-700 text-xl">
+            <div class="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 text-base">
                 📦
             </div>
         </div>
 
-        <div class="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-sm flex items-center justify-between">
+        <div class="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
             <div>
-                <p class="text-xs text-emerald-600 font-bold uppercase tracking-wider">Produk Ready (Aktif)</p>
-                <p class="text-2xl font-black text-emerald-600 mt-1">{{ $availableProducts }}</p>
+                <p class="text-[11px] text-emerald-600 font-bold uppercase tracking-wider">Produk Ready</p>
+                <p class="text-xl sm:text-2xl font-black text-emerald-600 mt-0.5">{{ $availableProducts }}</p>
                 <p class="text-[10px] text-slate-400 mt-0.5">Tampil di katalog customer</p>
             </div>
-            <div class="w-12 h-12 rounded-2xl bg-emerald-50 flex items-center justify-center text-emerald-600 text-xl">
+            <div class="w-9 h-9 rounded-xl bg-emerald-50 flex items-center justify-center text-emerald-600 text-base">
                 ✓
             </div>
         </div>
 
-        <div class="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-sm flex items-center justify-between">
+        <div class="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center justify-between">
             <div>
-                <p class="text-xs text-rose-500 font-bold uppercase tracking-wider">Stok Habis</p>
-                <p class="text-2xl font-black text-rose-600 mt-1">{{ $emptyProducts }}</p>
+                <p class="text-[11px] text-rose-500 font-bold uppercase tracking-wider">Stok Habis</p>
+                <p class="text-xl sm:text-2xl font-black text-rose-600 mt-0.5">{{ $emptyProducts }}</p>
                 <p class="text-[10px] text-slate-400 mt-0.5">Sementara tidak dapat dipesan</p>
             </div>
-            <div class="w-12 h-12 rounded-2xl bg-rose-50 flex items-center justify-center text-rose-500 text-xl">
+            <div class="w-9 h-9 rounded-xl bg-rose-50 flex items-center justify-center text-rose-500 text-base">
                 ✕
             </div>
         </div>
@@ -149,6 +184,79 @@
             @endforelse
         </div>
     </div>
+
+    @if($merchant->isConfiguredAndActive())
+    <!-- Riwayat Transaksi & Mutasi Penjualan Masuk -->
+    <div class="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 shadow-2xs space-y-4">
+        <div class="flex items-center justify-between">
+            <div>
+                <h2 class="font-display font-black text-base text-slate-800 flex items-center gap-2">
+                    Riwayat Transaksi Penjualan
+                    <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">
+                        Otomatis Masuk
+                    </span>
+                </h2>
+                <p class="text-[11px] text-slate-400">Pencatatan dana penjualan pesanan customer yang masuk ke saldo dompet toko Anda.</p>
+            </div>
+            <span class="text-xs font-bold text-slate-500">
+                Saldo: <strong class="text-slate-900">Rp{{ number_format($walletBalance, 0, ',', '.') }}</strong>
+            </span>
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs text-slate-600">
+                <thead class="bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100">
+                    <tr>
+                        <th class="px-4 py-2.5">Waktu</th>
+                        <th class="px-4 py-2.5">Ref Order</th>
+                        <th class="px-4 py-2.5">Keterangan</th>
+                        <th class="px-4 py-2.5 text-right">Nominal Masuk</th>
+                        <th class="px-4 py-2.5 text-center">Status</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    @forelse($recentTransactions as $tx)
+                        <tr class="hover:bg-slate-50/50 transition">
+                            <td class="px-4 py-3 whitespace-nowrap text-slate-500 font-mono text-[11px]">
+                                {{ $tx->created_at->format('d M Y, H:i') }}
+                            </td>
+                            <td class="px-4 py-3 font-bold text-slate-900 whitespace-nowrap">
+                                @if($tx->reference_order_id)
+                                    <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono text-[11px]">
+                                        #{{ $tx->reference_order_id }}
+                                    </span>
+                                @else
+                                    <span class="text-slate-400">-</span>
+                                @endif
+                            </td>
+                            <td class="px-4 py-3 font-medium text-slate-700">
+                                {{ $tx->description ?: ($tx->source === 'merchant_sales' ? 'Hasil penjualan pesanan' : $tx->source) }}
+                            </td>
+                            <td class="px-4 py-3 text-right font-black text-emerald-600 whitespace-nowrap">
+                                +Rp{{ number_format($tx->amount, 0, ',', '.') }}
+                            </td>
+                            <td class="px-4 py-3 text-center whitespace-nowrap">
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    Sukses Masuk
+                                </span>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="5" class="px-4 py-8 text-center text-slate-400">
+                                <div class="w-9 h-9 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-2 text-base">
+                                    💳
+                                </div>
+                                <p class="font-bold text-slate-700 text-xs">Belum Ada Transaksi Penjualan</p>
+                                <p class="text-[11px] text-slate-400 mt-0.5">Uang pembayaran dari pesanan customer akan otomatis masuk ke dompet toko Anda setelah kurir/jastiper menyelesaikan pengantaran.</p>
+                            </td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+    </div>
+    @endif
 
 </div>
 @endsection

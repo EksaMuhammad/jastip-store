@@ -84,7 +84,7 @@ class EarningsController extends Controller
             })->values();
         }
 
-        $wallet = $jastiper->wallet;
+        $wallet = \App\Models\Wallet::where('user_type', 'jastiper')->where('user_id', $jastiper->id)->first();
         $saldo = $wallet ? (float) $wallet->balance : 0.0;
 
         $pendingWithdraw = WithdrawRequest::where('jastiper_id', $jastiper->id)

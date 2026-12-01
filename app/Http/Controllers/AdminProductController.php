@@ -50,6 +50,11 @@ class AdminProductController extends Controller
         $validated['is_available'] = $request->has('is_available');
         $validated['is_flash_sale'] = $request->has('is_flash_sale');
 
+        $markupPercent = (float) app(\App\Services\TariffService::class)->get('merchant_markup_percent', 10);
+        $validated['hpp_price'] = (float) round($validated['estimated_price'] * (1 - ($markupPercent / 100)), 2);
+        $validated['discount_hpp_price'] = !empty($validated['discount_price']) ? (float) round($validated['discount_price'] * (1 - ($markupPercent / 100)), 2) : null;
+        $validated['is_auto_markup'] = false;
+
         Product::create($validated);
 
         return redirect()->route('admin.products.index', $merchant->id)->with('success', 'Produk berhasil ditambahkan.');
@@ -84,6 +89,11 @@ class AdminProductController extends Controller
         $validated['discount_price'] = !empty($validated['discount_price']) ? $validated['discount_price'] : null;
         $validated['is_available'] = $request->has('is_available');
         $validated['is_flash_sale'] = $request->has('is_flash_sale');
+
+        $markupPercent = (float) app(\App\Services\TariffService::class)->get('merchant_markup_percent', 10);
+        $validated['hpp_price'] = (float) round($validated['estimated_price'] * (1 - ($markupPercent / 100)), 2);
+        $validated['discount_hpp_price'] = !empty($validated['discount_price']) ? (float) round($validated['discount_price'] * (1 - ($markupPercent / 100)), 2) : null;
+        $validated['is_auto_markup'] = false;
 
         $product->update($validated);
 

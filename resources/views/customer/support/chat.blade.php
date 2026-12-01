@@ -3,7 +3,9 @@
 @section('title', 'Bantuan Customer Support - JastipKuy')
 
 @section('content')
-<div class="fixed inset-0 h-[100dvh] max-h-[100dvh] bg-[#F8FAFC] flex flex-col overflow-hidden z-40"
+<div class="fixed inset-0 w-full bg-[#F8FAFC] flex flex-col overflow-hidden z-40"
+     x-ref="chatContainer"
+     style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; width: 100%; height: 100%; height: -webkit-fill-available;"
      x-data="supportChat({
          fetchUrl: '{{ route('customer.support.messages') }}',
          sendUrl: '{{ route('customer.support.send') }}',
@@ -149,7 +151,8 @@
     </main>
 
     <!-- Bottom Input Box Container (Statis di Bawah) -->
-    <footer class="shrink-0 z-50 bg-white border-t border-slate-200 px-4 py-3 shadow-lg">
+    <footer class="shrink-0 z-50 bg-white border-t border-slate-200 px-4 py-2.5 shadow-lg select-none"
+            style="padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));">
         <div class="max-w-xl mx-auto space-y-2">
 
             <!-- Attachment Preview (if selected) -->
@@ -173,6 +176,7 @@
                         rows="1"
                         placeholder="Ketik pesan atau kendala Anda di sini..."
                         @keydown.enter.exact.prevent="submitMessage()"
+                        @focus="setTimeout(() => scrollToBottom(), 250)"
                         class="w-full text-xs bg-transparent focus:outline-none resize-none max-h-24 leading-relaxed py-1.5 text-slate-800 placeholder-slate-400"></textarea>
                 </div>
 
@@ -202,11 +206,32 @@
             pollTimer: null,
 
             initChat() {
+                this.bindViewport();
                 this.loadMessages(true);
                 // Poll pesan baru setiap 3.5 detik
                 this.pollTimer = setInterval(() => {
                     this.loadMessages(false);
                 }, 3500);
+            },
+
+            bindViewport() {
+                const updateSize = () => {
+                    const height = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+                    const container = this.$refs.chatContainer;
+                    if (container) {
+                        container.style.height = `${height}px`;
+                        container.style.maxHeight = `${height}px`;
+                    }
+                    this.scrollToBottom();
+                };
+
+                if (window.visualViewport) {
+                    window.visualViewport.addEventListener('resize', updateSize);
+                    window.visualViewport.addEventListener('scroll', updateSize);
+                }
+                window.addEventListener('resize', updateSize);
+                window.addEventListener('orientationchange', updateSize);
+                updateSize();
             },
 
             async loadMessages(shouldScroll = false) {

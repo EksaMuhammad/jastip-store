@@ -25,15 +25,43 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 28px;
-        height: 28px;
+        width: 32px;
+        height: 32px;
         background: #2563EB;
-        color: white;
-        font-weight: 800;
-        font-size: 12px;
+        color: #ffffff;
+        font-weight: 900;
+        font-size: 15px;
         border-radius: 50%;
-        border: 2px solid white;
-        box-shadow: 0 2px 6px rgba(37, 99, 235, 0.4);
+        border: 2.5px solid white;
+        box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.35), 0 3px 8px rgba(0, 0, 0, 0.35);
+        cursor: grab;
+        user-select: none;
+        transition: transform 0.12s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    .custom-dest-marker:active {
+        cursor: grabbing;
+        transform: scale(1.22);
+        box-shadow: 0 0 0 5px rgba(37, 99, 235, 0.45), 0 5px 12px rgba(0, 0, 0, 0.45);
+    }
+    .custom-picker-pin {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 32px;
+        height: 32px;
+        background: #E11D48;
+        color: white;
+        font-weight: 900;
+        font-size: 14px;
+        border-radius: 50% 50% 50% 0;
+        transform: rotate(-45deg);
+        border: 2.5px solid white;
+        box-shadow: 0 3px 10px rgba(225, 29, 72, 0.5);
+        cursor: grab;
+    }
+    .custom-picker-pin span {
+        transform: rotate(45deg);
+        display: block;
     }
 </style>
 @endsection
@@ -123,8 +151,8 @@
             <a href="{{ route('customer.food.index') }}" class="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs py-3 rounded-xl transition shadow-md shadow-rose-600/20">
                 Eksplor Kuliner Sekitarmu
             </a>
-            <a href="{{ route('customer.orders.create') }}" class="w-full bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs py-3 rounded-xl border border-slate-200 transition">
-                Pesan Titip Beli / Antar Barang
+            <a href="{{ route('customer.mart') }}" class="w-full bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs py-3 rounded-xl border border-slate-200 transition">
+                Belanja Produk Retail
             </a>
         </div>
     </div>
@@ -174,12 +202,9 @@
                                 @if($merchantDistKm !== null)
                                     <span class="inline-flex items-center gap-1 text-[10px] font-extrabold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-100">
                                         <svg class="w-3 h-3 text-rose-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"></path></svg>
-                                        {{ $merchantDistKm }} KM
+                                        <span class="merchant-dist-km-val">{{ $merchantDistKm }} KM</span>
                                     </span>
                                 @endif
-                                <span class="text-[10px] font-bold text-slate-400 hover:text-slate-600 cursor-pointer">
-                                    Ubah
-                                </span>
                             </div>
                         </div>
 
@@ -212,7 +237,7 @@
                                                 @if($merchantDistKm !== null)
                                                     <span class="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 mt-0.5">
                                                         <svg class="w-3 h-3 text-rose-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"></path></svg>
-                                                        <span>{{ $merchantDistKm }} KM dari toko</span>
+                                                        <span class="merchant-dist-desc-val">{{ $merchantDistKm }} KM dari toko</span>
                                                     </span>
                                                 @endif
                                             </div>
@@ -441,17 +466,6 @@
                     <span>Smart Freshness Priority: Makanan & Minuman diantar segar</span>
                 </div>
                 @endif
-
-                <!-- Collapsible Map Toggle -->
-                <div x-data="{ openMap: false }" class="pt-1">
-                    <button type="button" @click="openMap = !openMap; $nextTick(() => { if (cartMap) cartMap.invalidateSize(); })" class="w-full py-2 bg-slate-50 hover:bg-slate-100 rounded-xl text-slate-600 text-xs font-bold transition flex items-center justify-center gap-1.5 border border-slate-100">
-                        <svg class="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"></path></svg>
-                        <span x-text="openMap ? 'Sembunyikan Peta Rute' : 'Tampilkan Peta Rute Multi-Stop'"></span>
-                    </button>
-                    <div x-show="openMap" x-cloak class="mt-2.5 rounded-xl overflow-hidden border border-slate-200 h-48 relative">
-                        <div id="cart-route-map" class="w-full h-full"></div>
-                    </div>
-                </div>
             </div>
 
             <!-- 5. ALAMAT PENGANTARAN UTAMA -->
@@ -495,6 +509,9 @@
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
                             <span id="btn-gps-refresh-label">Perbarui Lokasi GPS</span>
                         </button>
+                        <button type="button" onclick="switchLocationMode('manual')" class="text-[10px] font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1 cursor-pointer">
+                            <span>🗺️ Geser Titik di Peta</span>
+                        </button>
                     </div>
 
                     @if(!empty($savedAddresses) && count($savedAddresses) > 0)
@@ -502,9 +519,17 @@
                         <div class="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-100">
                             <span class="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Pilih Cepat:</span>
                             @foreach(array_slice($savedAddresses, 0, 3) as $sAddr)
+                                @php
+                                    $cleanChipAddress = preg_replace('/\s+/', ' ', trim($sAddr['address'] ?? ''));
+                                @endphp
                                 <button type="button" 
-                                        onclick="selectSavedCartAddress('{{ addslashes($sAddr['id'] ?? '') }}', '{{ addslashes($sAddr['address'] ?? '') }}', {{ (float)($sAddr['latitude'] ?? 0) }}, {{ (float)($sAddr['longitude'] ?? 0) }})"
-                                        class="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-600 hover:border-rose-300 transition cursor-pointer text-slate-700 shadow-2xs">
+                                        onclick="selectSavedCartAddress(this)"
+                                        data-address-id="{{ $sAddr['id'] ?? '' }}"
+                                        data-label="{{ e($sAddr['label'] ?? 'Tersimpan') }}"
+                                        data-address="{{ e($cleanChipAddress) }}"
+                                        data-lat="{{ (float)($sAddr['latitude'] ?? 0) }}"
+                                        data-lng="{{ (float)($sAddr['longitude'] ?? 0) }}"
+                                        class="quick-saved-address-chip inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-600 hover:border-rose-300 transition cursor-pointer text-slate-700 shadow-2xs">
                                     <span>{{ stripos($sAddr['label'] ?? '', 'kantor') !== false ? '🏢' : '🏠' }}</span>
                                     <span>{{ $sAddr['label'] }}</span>
                                 </button>
@@ -518,8 +543,15 @@
                     @if(!empty($savedAddresses) && count($savedAddresses) > 0)
                         <div class="space-y-2 max-h-60 overflow-y-auto pr-0.5">
                             @foreach($savedAddresses as $sAddr)
-                                <div onclick="selectSavedCartAddress('{{ addslashes($sAddr['id'] ?? '') }}', '{{ addslashes($sAddr['address'] ?? '') }}', {{ (float)($sAddr['latitude'] ?? 0) }}, {{ (float)($sAddr['longitude'] ?? 0) }})"
+                                @php
+                                    $cleanAddress = preg_replace('/\s+/', ' ', trim($sAddr['address'] ?? ''));
+                                @endphp
+                                <div onclick="selectSavedCartAddress(this)"
                                      data-address-id="{{ $sAddr['id'] ?? '' }}"
+                                     data-label="{{ e($sAddr['label'] ?? 'Tersimpan') }}"
+                                     data-address="{{ e($cleanAddress) }}"
+                                     data-lat="{{ (float)($sAddr['latitude'] ?? 0) }}"
+                                     data-lng="{{ (float)($sAddr['longitude'] ?? 0) }}"
                                      class="saved-cart-address-card p-3 rounded-xl border border-slate-200 bg-white hover:border-rose-300 hover:bg-rose-50/40 transition cursor-pointer flex items-start justify-between gap-2.5">
                                     <div class="flex items-start gap-2.5 min-w-0">
                                         <div class="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 text-sm font-bold mt-0.5">
@@ -533,13 +565,13 @@
                                                 <h4 class="font-extrabold text-xs text-slate-800">{{ $sAddr['label'] }}</h4>
                                                 <span class="saved-check-badge hidden text-[9px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200 px-1 rounded">✓ Terpilih</span>
                                             </div>
-                                            <p class="text-[11px] text-slate-600 line-clamp-2 leading-relaxed">{{ $sAddr['address'] }}</p>
+                                            <p class="text-[11px] text-slate-600 line-clamp-2 leading-relaxed">{{ $cleanAddress }}</p>
                                             @if(!empty($sAddr['notes']))
-                                                <p class="text-[10px] text-slate-400 italic">Patokan: {{ $sAddr['notes'] }}</p>
+                                                 <p class="text-[10px] text-slate-400 italic">Patokan: {{ $sAddr['notes'] }}</p>
                                             @endif
                                         </div>
                                     </div>
-                                    <button type="button" class="shrink-0 text-[11px] font-bold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 px-2.5 py-1 rounded-lg transition mt-0.5">
+                                    <button type="button" onclick="event.stopPropagation(); selectSavedCartAddress(this.closest('.saved-cart-address-card'))" class="shrink-0 text-[11px] font-bold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 px-2.5 py-1 rounded-lg transition mt-0.5">
                                         Pilih
                                     </button>
                                 </div>
@@ -560,16 +592,41 @@
                     @endif
                 </div>
 
-                <!-- Manual Panel -->
-                <div id="panel-location-manual" class="space-y-2 hidden">
+                <!-- Manual Panel ("Tempat Lain") -->
+                <div id="panel-location-manual" class="space-y-2.5 hidden">
                     <div class="flex gap-1.5">
-                        <input type="text" id="manual_search_input" class="w-full border border-slate-200 rounded-xl text-xs px-3 py-2 focus:ring-2 focus:ring-rose-500 focus:outline-none" placeholder="Cari jalan, gedung, atau daerah...">
-                        <button type="button" id="btn-search-manual" onclick="searchManualAddress()" class="bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs px-3 py-2 rounded-xl shrink-0 transition">
-                            Cari
+                        <input type="text" id="manual_search_input" class="w-full border border-slate-200 rounded-xl text-xs px-3 py-2 focus:ring-2 focus:ring-rose-500 focus:outline-none" placeholder="Cari jalan, gedung, atau daerah..." onkeydown="if(event.key === 'Enter'){ event.preventDefault(); searchManualAddress(); }">
+                        <button type="button" id="btn-search-manual" onclick="searchManualAddress()" class="bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl shrink-0 transition cursor-pointer flex items-center gap-1 shadow-xs">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                            <span>Cari</span>
                         </button>
                     </div>
-                    <span id="search-feedback-text" class="text-[10px] text-slate-400 block"></span>
-                    <textarea id="delivery_location_manual" rows="2" class="w-full border border-slate-200 rounded-xl text-xs p-2.5 bg-slate-50/50 focus:ring-2 focus:ring-rose-500 focus:outline-none" placeholder="Detail alamat atau patokan..."></textarea>
+                    <span id="search-feedback-text" class="text-[10px] text-slate-400 block font-medium"></span>
+
+                    <div>
+                        <label class="block text-[10px] font-bold text-slate-500 mb-1">Detail Alamat / Patokan Penerima</label>
+                        <textarea id="delivery_location_manual" rows="2" class="w-full border border-slate-200 rounded-xl text-xs p-2.5 bg-slate-50/50 focus:ring-2 focus:ring-rose-500 focus:outline-none" placeholder="Detail alamat atau patokan (cth: Pagar hitam, samping toko kelontong)..."></textarea>
+                    </div>
+                </div>
+
+                <!-- Peta Pemilih Titik Interaktif (Tampil di Semua Mode: GPS / Tersimpan / Tempat Lain) -->
+                <div class="space-y-1.5 pt-1">
+                    <div class="flex items-center justify-between text-[11px]">
+                        <span class="font-bold text-slate-700 flex items-center gap-1.5">
+                            <span>🗺️ Titik Antar di Peta</span>
+                        </span>
+                        <span id="map-mode-indicator" class="text-[10px] text-rose-600 font-bold bg-rose-50 px-2.5 py-0.5 rounded-md border border-rose-100 flex items-center gap-1">
+                            <span>📍 Mengikuti Posisi GPS</span>
+                        </span>
+                    </div>
+                    <div class="w-full h-64 rounded-xl overflow-hidden border border-slate-200 relative shadow-2xs">
+                        <div id="manual-picker-map" class="w-full h-full"></div>
+                        <!-- Petunjuk mengambang di pojok peta -->
+                        <div class="absolute bottom-2 left-2 right-2 bg-slate-900/85 backdrop-blur-xs text-white text-[10px] py-1.5 px-3 rounded-lg pointer-events-none z-[400] text-center flex items-center justify-center gap-1.5 shadow-md">
+                            <span class="text-amber-400 font-bold">★</span>
+                            <span id="manual-map-hint" class="truncate font-medium">Titik antar mengikuti lokasi yang dipilih</span>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- Recipient Info -->
@@ -656,11 +713,29 @@
                         <span class="font-extrabold text-slate-800" id="breakdown-items-subtotal">Rp{{ number_format($totalItemsPrice, 0, ',', '.') }}</span>
                     </div>
 
+                    @if(!empty($partnerItemsPrice) && $partnerItemsPrice > 0)
+                    <div class="flex items-center justify-between text-[11px] text-emerald-700 bg-emerald-50/70 px-2.5 py-1.5 rounded-lg border border-emerald-100">
+                        <span class="flex items-center gap-1">
+                            <span>🏪 Toko Mitra Partner (Bayar Full 100%)</span>
+                        </span>
+                        <span class="font-bold">Rp{{ number_format($partnerItemsPrice, 0, ',', '.') }}</span>
+                    </div>
+                    @endif
+
+                    @if(!empty($manualItemsPrice) && $manualItemsPrice > 0)
+                    <div class="flex items-center justify-between text-[11px] text-amber-700 bg-amber-50/70 px-2.5 py-1.5 rounded-lg border border-amber-100">
+                        <span class="flex items-center gap-1">
+                            <span>🛍️ Titip Beli / Toko Non-Mitra (Bayar Estimasi 100%)</span>
+                        </span>
+                        <span class="font-bold">Rp{{ number_format($manualItemsPrice, 0, ',', '.') }}</span>
+                    </div>
+                    @endif
+
                     <!-- Total Ongkir Header -->
                     <div class="pt-2 border-t border-dashed border-slate-100 flex items-center justify-between font-bold text-slate-700">
                         <span class="flex items-center gap-1">
                             <span id="ongkir-label-title">{{ ($routeCalculation['is_multi_store'] ?? false) ? '🛵 Ongkir Rute Berantai' : '🛵 Ongkir Pengantaran' }}</span>
-                            <span class="text-[10px] font-extrabold bg-rose-50 text-rose-600 px-1.5 py-0.2 rounded-md border border-rose-100">
+                            <span id="breakdown-distance-badge" class="text-[10px] font-extrabold bg-rose-50 text-rose-600 px-1.5 py-0.2 rounded-md border border-rose-100">
                                 {{ $routeCalculation['total_distance_km'] ?? '0' }} KM
                             </span>
                         </span>
@@ -676,12 +751,10 @@
                         </div>
 
                         <!-- Jarak Ekstra -->
-                        @if(($routeCalculation['extra_km_distance'] ?? 0) > 0)
-                        <div class="flex items-center justify-between">
+                        <div id="bd-extra-km-row" class="flex items-center justify-between {{ ($routeCalculation['extra_km_distance'] ?? 0) > 0 ? '' : 'hidden' }}">
                             <span>• Jarak Ekstra (<span id="bd-extra-km">{{ number_format($routeCalculation['extra_km_distance'] ?? 0, 2) }}</span> KM × Rp<span id="bd-extra-km-rate">{{ number_format($routeCalculation['extra_km_rate'] ?? 2000, 0, ',', '.') }}</span>/KM)</span>
                             <span class="font-bold text-slate-800" id="bd-km-fare">Rp{{ number_format($routeCalculation['km_fare'] ?? 0, 0, ',', '.') }}</span>
                         </div>
-                        @endif
 
                         <!-- Tambahan Toko Belanja (Multi-Stop Pickups) -->
                         @if(($routeCalculation['extra_stops_count'] ?? 0) > 0)
@@ -717,10 +790,17 @@
                     </div>
                     @endif
 
-                    <!-- Total Akhir -->
+                    <!-- Total Akhir / Tagihan Sekarang -->
                     <div class="pt-2 border-t border-slate-200 flex items-center justify-between font-black text-sm text-slate-900">
-                        <span>Total Pembayaran</span>
-                        <span class="text-rose-600 text-base" id="breakdown-grand-total">Rp{{ number_format($grandTotal, 0, ',', '.') }}</span>
+                        <div>
+                            <span>Total Pembayaran Sekarang</span>
+                            @if(!empty($manualItemsPrice) && $manualItemsPrice > 0)
+                                <p class="text-[10px] font-medium text-emerald-600">Lunas 100% estimasi barang & ongkir (nota akhir diverifikasi saat tiba)</p>
+                            @else
+                                <p class="text-[10px] font-medium text-emerald-600">Lunas 100% barang & ongkir</p>
+                            @endif
+                        </div>
+                        <span class="text-rose-600 text-base" id="breakdown-grand-total">Rp{{ number_format($dpAmount, 0, ',', '.') }}</span>
                     </div>
                 </div>
             </div>
@@ -732,7 +812,7 @@
                         <div class="flex items-center gap-1.5">
                             <span class="text-xs text-slate-500 font-medium">Total: </span>
                             <span id="sticky-total-dp" class="text-rose-600 font-extrabold text-base tracking-tight">
-                                Rp{{ number_format($grandTotal, 0, ',', '.') }}
+                                Rp{{ number_format($dpAmount, 0, ',', '.') }}
                             </span>
                         </div>
                         <span id="sticky-distance-summary" class="text-[10px] text-slate-400 block font-medium">
@@ -760,20 +840,54 @@
 <script>
 const CSRF_TOKEN = '{{ csrf_token() }}';
 let TOTAL_ITEMS_PRICE = {{ $totalItemsPrice ?? 0 }};
+let PARTNER_ITEMS_PRICE = {{ $partnerItemsPrice ?? 0 }};
+let MANUAL_ITEMS_PRICE = {{ $manualItemsPrice ?? 0 }};
+let ITEM_DP_TOTAL = {{ $itemDpTotal ?? 0 }};
 let CURRENT_ORDERED_STOPS = @json($routeCalculation['ordered_stops'] ?? []);
-let currentDestLat = {{ $destLat ?? -7.9839 }};
-let currentDestLng = {{ $destLng ?? 112.6214 }};
+let currentDestLat = {{ (float)($destLat ?? -7.4435) }};
+let currentDestLng = {{ (float)($destLng ?? 112.7085) }};
 let currentDestAddr = @json($destAddress ?? '');
 
 const INSURANCE_ENABLED = {{ (!empty($insuranceEnabled) && !empty($isInsuranceEligible)) ? 'true' : 'false' }};
 const INSURANCE_FEE = {{ (!empty($insuranceEnabled) && !empty($isInsuranceEligible)) ? (int)$insuranceFee : 0 }};
 let isInsuranceActive = {{ (!empty($insuranceEnabled) && !empty($isInsuranceEligible)) ? 'true' : 'false' }};
 let currentDeliveryFare = {{ (int)($estimatedFare ?? 0) }};
-
-let cartMap = null;
-let cartMarkersGroup = null;
-let cartRoutePolyline = null;
 let currentMode = 'gps';
+
+// Profiles for each mode
+const locationProfiles = {
+    gps: {
+        lat: {{ (float)($destLat ?? -7.4435) }},
+        lng: {{ (float)($destLng ?? 112.7085) }},
+        address: @json($destAddress ?? 'Lokasi GPS Anda'),
+        hasLiveGps: false
+    },
+    saved: {
+        id: null,
+        label: '',
+        lat: null,
+        lng: null,
+        address: ''
+    },
+    manual: {
+        lat: {{ (float)($destLat ?? -7.4435) }},
+        lng: {{ (float)($destLng ?? 112.7085) }},
+        address: @json($destAddress ?? '')
+    }
+};
+
+@if(!empty($savedAddresses) && count($savedAddresses) > 0)
+    @php
+        $firstSaved = $savedAddresses[0];
+    @endphp
+    locationProfiles.saved = {
+        id: '{{ $firstSaved['id'] ?? '' }}',
+        label: @json($firstSaved['label'] ?? 'Tersimpan'),
+        lat: {{ (float)($firstSaved['latitude'] ?? 0) }},
+        lng: {{ (float)($firstSaved['longitude'] ?? 0) }},
+        address: @json(preg_replace('/\s+/', ' ', trim($firstSaved['address'] ?? '')))
+    };
+@endif
 
 function toggleInsuranceProtection(checked) {
     isInsuranceActive = checked;
@@ -787,16 +901,16 @@ function toggleInsuranceProtection(checked) {
 function refreshTotalDisplays() {
     const insuranceAddon = (INSURANCE_ENABLED && isInsuranceActive) ? INSURANCE_FEE : 0;
     const grandTotal = TOTAL_ITEMS_PRICE + currentDeliveryFare + insuranceAddon;
-    const dpTotal = (TOTAL_ITEMS_PRICE * 0.5) + currentDeliveryFare + insuranceAddon;
+    const dpTotal = ITEM_DP_TOTAL + currentDeliveryFare + insuranceAddon;
 
     const stickyTotal = document.getElementById('sticky-total-dp');
-    if (stickyTotal) stickyTotal.innerText = formatRupiah(grandTotal);
+    if (stickyTotal) stickyTotal.innerText = formatRupiah(dpTotal);
 
     const bdPreview = document.getElementById('breakdown-preview-total');
-    if (bdPreview) bdPreview.innerText = formatRupiah(grandTotal);
+    if (bdPreview) bdPreview.innerText = formatRupiah(dpTotal);
 
     const bdGrand = document.getElementById('breakdown-grand-total');
-    if (bdGrand) bdGrand.innerText = formatRupiah(grandTotal);
+    if (bdGrand) bdGrand.innerText = formatRupiah(dpTotal);
 
     const billingDp = document.getElementById('billing-total-dp-display');
     if (billingDp) billingDp.innerText = formatRupiah(dpTotal);
@@ -815,7 +929,6 @@ setTimeout(() => {
     dismissFlashNotice('flash-error-alert');
 }, 3800);
 
-
 let qtyUpdateTimers = {};
 
 function changeCartItemQty(cartItemId, delta) {
@@ -832,7 +945,7 @@ function changeCartItemQty(cartItemId, delta) {
         return;
     }
 
-    // 1. Optimistic Instant UI Update (0ms, no jumping/bouncing!)
+    // 1. Optimistic Instant UI Update
     qtyEl.innerText = newQty;
     const multEl = document.getElementById(`item-multiplier-${cartItemId}`);
     if (multEl) multEl.innerText = `${newQty} x`;
@@ -875,20 +988,26 @@ function executeCartQtyServerUpdate(cartItemId, newQty) {
     .then(res => res.json())
     .then(data => {
         if (data.success) {
-            // Update item row subtotal
             const subtotalEl = document.getElementById(`item-subtotal-${cartItemId}`);
             if (subtotalEl) {
                 subtotalEl.innerText = `Rp${data.item_subtotal_formatted}`;
             }
 
-            // Update Total Items Subtotal in breakdown
             TOTAL_ITEMS_PRICE = data.total_items_price;
+            if (data.item_dp_total !== undefined) {
+                ITEM_DP_TOTAL = data.item_dp_total;
+            }
+            if (data.partner_items_price !== undefined) {
+                PARTNER_ITEMS_PRICE = data.partner_items_price;
+            }
+            if (data.manual_items_price !== undefined) {
+                MANUAL_ITEMS_PRICE = data.manual_items_price;
+            }
             const itemsSubtotalEl = document.getElementById('breakdown-items-subtotal');
             if (itemsSubtotalEl) {
                 itemsSubtotalEl.innerText = `Rp${data.total_items_price_formatted}`;
             }
 
-            // Update Delivery Fare
             if (data.estimated_fare !== undefined) {
                 currentDeliveryFare = data.estimated_fare;
                 const fareEl = document.getElementById('breakdown-fare-total');
@@ -898,7 +1017,6 @@ function executeCartQtyServerUpdate(cartItemId, newQty) {
                 if (fareInput) fareInput.value = data.estimated_fare;
             }
 
-            // Update Weight Category & Weight Fare
             if (data.weight_category) {
                 const weightLabel = document.getElementById('bd-weight-label');
                 if (weightLabel) weightLabel.innerText = data.weight_category.charAt(0).toUpperCase() + data.weight_category.slice(1);
@@ -915,7 +1033,6 @@ function executeCartQtyServerUpdate(cartItemId, newQty) {
                 }
             }
 
-            // Update cart badges in header and nav
             if (data.total_cart_count !== undefined) {
                 const badges = document.querySelectorAll('.cart-badge, [id*="cart-count"], nav a[href*="cart"] span.bg-rose-600');
                 badges.forEach(b => {
@@ -924,7 +1041,6 @@ function executeCartQtyServerUpdate(cartItemId, newQty) {
                 });
             }
 
-            // Refresh Sticky Bar & Breakdown Grand Totals
             refreshTotalDisplays();
         } else {
             alert(data.error || 'Gagal mengubah kuantitas.');
@@ -945,6 +1061,130 @@ function formatRupiah(num) {
     return 'Rp ' + Math.round(num).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 
+// Master Destination Updater: Synchronizes inputs, indicators, marker, map view, route, and fare
+function applyDestination(lat, lng, address, source, options = {}) {
+    if (!lat || !lng) return;
+    lat = parseFloat(lat);
+    lng = parseFloat(lng);
+    if (isNaN(lat) || isNaN(lng) || lat === 0 || lng === 0) return;
+
+    currentDestLat = lat;
+    currentDestLng = lng;
+    if (address) currentDestAddr = address;
+
+    const inputLat = document.getElementById('destination_lat');
+    const inputLng = document.getElementById('destination_lng');
+    const hiddenLocation = document.getElementById('delivery_location');
+    const hiddenDestAddr = document.getElementById('destination_address');
+    const routeDestDisplay = document.getElementById('route-dest-display');
+    const mapHint = document.getElementById('manual-map-hint');
+    const mapIndicator = document.getElementById('map-mode-indicator');
+    const statusBadge = document.getElementById('manual-status-badge');
+
+    if (inputLat) inputLat.value = lat;
+    if (inputLng) inputLng.value = lng;
+    if (address) {
+        if (hiddenLocation) hiddenLocation.value = address;
+        if (hiddenDestAddr) hiddenDestAddr.value = address;
+        if (routeDestDisplay) routeDestDisplay.innerText = address;
+    }
+    if (statusBadge) statusBadge.classList.remove('hidden');
+
+    if (source === 'gps') {
+        const gpsInput = document.getElementById('delivery_location_gps');
+        if (gpsInput && address) gpsInput.value = address;
+        if (mapIndicator) {
+            mapIndicator.className = 'text-[10px] text-rose-600 font-bold bg-rose-50 px-2.5 py-0.5 rounded-md border border-rose-100 flex items-center gap-1';
+            mapIndicator.innerHTML = `<span>📍 Mengikuti Posisi GPS</span>`;
+        }
+        if (mapHint) {
+            mapHint.innerText = address ? `📍 GPS: ${address.substring(0, 45)}` : `📍 Mengikuti Posisi GPS (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+        }
+        clearSavedHighlights();
+    } else if (source === 'saved') {
+        const label = options.label || 'Tersimpan';
+        if (mapIndicator) {
+            mapIndicator.className = 'text-[10px] text-emerald-700 font-bold bg-emerald-50 px-2.5 py-0.5 rounded-md border border-emerald-200 flex items-center gap-1';
+            mapIndicator.innerHTML = `<span>🏠 Alamat: ${label}</span>`;
+        }
+        if (mapHint) {
+            mapHint.innerText = `🏠 ${label}: ${address.substring(0, 45)}`;
+        }
+        if (options.id) {
+            highlightSavedAddress(options.id);
+        }
+    } else if (source === 'manual') {
+        const manualInput = document.getElementById('delivery_location_manual');
+        if (manualInput && address) manualInput.value = address;
+        if (mapIndicator) {
+            mapIndicator.className = 'text-[10px] text-blue-600 font-bold bg-blue-50 px-2.5 py-0.5 rounded-md border border-blue-100 flex items-center gap-1';
+            mapIndicator.innerHTML = `<span>★ Titik Manual (Bisa digeser)</span>`;
+        }
+        if (mapHint) {
+            mapHint.innerText = address ? `★ ${address.substring(0, 45)}` : `★ Titik manual (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+        }
+        clearSavedHighlights();
+    }
+
+    if (manualMarker) {
+        manualMarker.setLatLng([lat, lng]);
+        const popupText = document.getElementById('manual-marker-popup-text');
+        if (popupText && address) popupText.innerText = address;
+    }
+
+    if (manualPickerMap) {
+        if (options.panMap !== false) {
+            manualPickerMap.setView([lat, lng], 16);
+        }
+        if (manualRoutePolyline && currentManualRouteCoords.length > 0) {
+            currentManualRouteCoords[currentManualRouteCoords.length - 1] = [lat, lng];
+            manualRoutePolyline.setLatLngs(currentManualRouteCoords);
+        }
+    }
+
+    if (options.triggerRecalc !== false) {
+        recalculateRoute(lat, lng);
+    }
+}
+
+function clearSavedHighlights() {
+    document.querySelectorAll('.saved-cart-address-card').forEach(card => {
+        card.classList.remove('border-rose-500', 'bg-rose-50/70', 'ring-1', 'ring-rose-500');
+        card.classList.add('border-slate-200', 'bg-white');
+        const check = card.querySelector('.saved-check-badge');
+        if (check) check.classList.add('hidden');
+    });
+    document.querySelectorAll('.quick-saved-address-chip').forEach(chip => {
+        chip.classList.remove('border-rose-500', 'bg-rose-50', 'text-rose-600', 'ring-1', 'ring-rose-500');
+        chip.classList.add('border-slate-200', 'bg-white', 'text-slate-700');
+    });
+}
+
+function highlightSavedAddress(id) {
+    document.querySelectorAll('.saved-cart-address-card').forEach(card => {
+        if (String(card.dataset.addressId) === String(id)) {
+            card.classList.add('border-rose-500', 'bg-rose-50/70', 'ring-1', 'ring-rose-500');
+            card.classList.remove('border-slate-200', 'bg-white');
+            const check = card.querySelector('.saved-check-badge');
+            if (check) check.classList.remove('hidden');
+        } else {
+            card.classList.remove('border-rose-500', 'bg-rose-50/70', 'ring-1', 'ring-rose-500');
+            card.classList.add('border-slate-200', 'bg-white');
+            const check = card.querySelector('.saved-check-badge');
+            if (check) check.classList.add('hidden');
+        }
+    });
+    document.querySelectorAll('.quick-saved-address-chip').forEach(chip => {
+        if (String(chip.dataset.addressId) === String(id)) {
+            chip.classList.add('border-rose-500', 'bg-rose-50', 'text-rose-600', 'ring-1', 'ring-rose-500');
+            chip.classList.remove('border-slate-200', 'bg-white', 'text-slate-700');
+        } else {
+            chip.classList.remove('border-rose-500', 'bg-rose-50', 'text-rose-600', 'ring-1', 'ring-rose-500');
+            chip.classList.add('border-slate-200', 'bg-white', 'text-slate-700');
+        }
+    });
+}
+
 function switchLocationMode(mode) {
     currentMode = mode;
     const tabGps = document.getElementById('tab-btn-gps');
@@ -953,9 +1193,6 @@ function switchLocationMode(mode) {
     const panelGps = document.getElementById('panel-location-gps');
     const panelSaved = document.getElementById('panel-location-saved');
     const panelManual = document.getElementById('panel-location-manual');
-    const hiddenLocation = document.getElementById('delivery_location');
-    const hiddenDestAddr = document.getElementById('destination_address');
-    const routeDestDisplay = document.getElementById('route-dest-display');
 
     [tabGps, tabSaved, tabManual].forEach(t => {
         if (t) t.className = 'py-1.5 px-1.5 rounded-lg transition flex items-center justify-center gap-1 text-slate-500 hover:text-slate-800';
@@ -969,62 +1206,272 @@ function switchLocationMode(mode) {
         if (tabGps) tabGps.className = 'py-1.5 px-1.5 rounded-lg transition flex items-center justify-center gap-1 bg-white text-rose-600 shadow-2xs';
         if (panelGps) panelGps.classList.remove('hidden');
 
-        setTimeout(() => { if (cartMap) cartMap.invalidateSize(); }, 200);
+        // Apply GPS profile immediately to the map, marker, and route
+        applyDestination(locationProfiles.gps.lat, locationProfiles.gps.lng, locationProfiles.gps.address, 'gps', { panMap: true });
 
-        const gpsAddr = document.getElementById('delivery_location_gps')?.value;
-        if (hiddenLocation && gpsAddr) hiddenLocation.value = gpsAddr;
-        if (hiddenDestAddr && gpsAddr) hiddenDestAddr.value = gpsAddr;
-        if (routeDestDisplay && gpsAddr) routeDestDisplay.innerText = gpsAddr || 'Alamat Lokasi GPS';
-
-        detectDeviceLocation(true);
+        // If live GPS hasn't been fetched yet, trigger device location
+        if (!locationProfiles.gps.hasLiveGps) {
+            detectDeviceLocation(true);
+        }
     } else if (mode === 'saved') {
         if (tabSaved) tabSaved.className = 'py-1.5 px-1.5 rounded-lg transition flex items-center justify-center gap-1 bg-white text-rose-600 shadow-2xs';
         if (panelSaved) panelSaved.classList.remove('hidden');
 
-        setTimeout(() => { if (cartMap) cartMap.invalidateSize(); }, 200);
-    } else {
+        if (locationProfiles.saved && locationProfiles.saved.lat && locationProfiles.saved.lng) {
+            applyDestination(
+                locationProfiles.saved.lat,
+                locationProfiles.saved.lng,
+                locationProfiles.saved.address,
+                'saved',
+                { id: locationProfiles.saved.id, label: locationProfiles.saved.label, panMap: true }
+            );
+        }
+    } else if (mode === 'manual') {
         if (tabManual) tabManual.className = 'py-1.5 px-1.5 rounded-lg transition flex items-center justify-center gap-1 bg-white text-rose-600 shadow-2xs';
         if (panelManual) panelManual.classList.remove('hidden');
 
-        setTimeout(() => { if (cartMap) cartMap.invalidateSize(); }, 200);
+        applyDestination(locationProfiles.manual.lat, locationProfiles.manual.lng, locationProfiles.manual.address, 'manual', { panMap: true });
+    }
+
+    if (manualPickerMap) {
+        setTimeout(() => {
+            manualPickerMap.invalidateSize();
+        }, 120);
     }
 }
 
-function selectSavedCartAddress(id, address, lat, lng) {
-    const hiddenLocation = document.getElementById('delivery_location');
-    const hiddenDestAddr = document.getElementById('destination_address');
-    const inputLat = document.getElementById('destination_lat');
-    const inputLng = document.getElementById('destination_lng');
-    const routeDestDisplay = document.getElementById('route-dest-display');
-    const gpsTextarea = document.getElementById('delivery_location_gps');
-    const manualTextarea = document.getElementById('delivery_location_manual');
-    const badge = document.getElementById('manual-status-badge');
+function selectSavedCartAddress(cardOrEl) {
+    let el = cardOrEl;
+    if (cardOrEl instanceof HTMLElement || (cardOrEl && cardOrEl.dataset)) {
+        el = cardOrEl.closest('.saved-cart-address-card') || cardOrEl.closest('.quick-saved-address-chip') || cardOrEl;
+    }
+    if (!el || !el.dataset) return;
 
-    if (hiddenLocation) hiddenLocation.value = address;
-    if (hiddenDestAddr) hiddenDestAddr.value = address;
-    if (gpsTextarea) gpsTextarea.value = address;
-    if (manualTextarea) manualTextarea.value = address;
-    if (routeDestDisplay) routeDestDisplay.innerText = address;
-    if (badge) badge.classList.remove('hidden');
+    const id = el.dataset.addressId || '';
+    const label = el.dataset.label || 'Tersimpan';
+    const address = el.dataset.address || '';
+    const lat = parseFloat(el.dataset.lat) || 0;
+    const lng = parseFloat(el.dataset.lng) || 0;
 
-    document.querySelectorAll('.saved-cart-address-card').forEach(card => {
-        if (card.dataset.addressId === String(id)) {
-            card.classList.add('border-rose-500', 'bg-rose-50/70', 'ring-1', 'ring-rose-500');
-            card.classList.remove('border-slate-200', 'bg-white');
-            const check = card.querySelector('.saved-check-badge');
-            if (check) check.classList.remove('hidden');
-        } else {
-            card.classList.remove('border-rose-500', 'bg-rose-50/70', 'ring-1', 'ring-rose-500');
-            card.classList.add('border-slate-200', 'bg-white');
-            const check = card.querySelector('.saved-check-badge');
-            if (check) check.classList.add('hidden');
+    if (!lat || !lng) return;
+
+    locationProfiles.saved = { id, label, lat, lng, address };
+
+    // Switch tab to 'saved' visually
+    currentMode = 'saved';
+    const tabGps = document.getElementById('tab-btn-gps');
+    const tabSaved = document.getElementById('tab-btn-saved');
+    const tabManual = document.getElementById('tab-btn-manual');
+    const panelGps = document.getElementById('panel-location-gps');
+    const panelSaved = document.getElementById('panel-location-saved');
+    const panelManual = document.getElementById('panel-location-manual');
+
+    [tabGps, tabSaved, tabManual].forEach(t => {
+        if (t) t.className = 'py-1.5 px-1.5 rounded-lg transition flex items-center justify-center gap-1 text-slate-500 hover:text-slate-800';
+    });
+    if (tabSaved) tabSaved.className = 'py-1.5 px-1.5 rounded-lg transition flex items-center justify-center gap-1 bg-white text-rose-600 shadow-2xs';
+    if (panelGps) panelGps.classList.add('hidden');
+    if (panelManual) panelManual.classList.add('hidden');
+    if (panelSaved) panelSaved.classList.remove('hidden');
+
+    applyDestination(lat, lng, address, 'saved', { id, label, panMap: true });
+    if (manualPickerMap) {
+        setTimeout(() => { manualPickerMap.invalidateSize(); }, 120);
+    }
+}
+
+let manualPickerMap = null;
+let manualMarker = null;
+let manualRoutePolyline = null;
+let currentManualRouteCoords = [];
+let manualStopsGroup = null;
+let manualGeocodeTimer = null;
+let routeRecalcTimer = null;
+
+function initManualPickerMap() {
+    const el = document.getElementById('manual-picker-map');
+    if (!el || typeof L === 'undefined') return;
+
+    if (manualPickerMap !== null) {
+        setTimeout(() => {
+            manualPickerMap.invalidateSize();
+            if (currentDestLat && currentDestLng) {
+                manualPickerMap.setView([currentDestLat, currentDestLng], 16);
+                if (manualMarker) manualMarker.setLatLng([currentDestLat, currentDestLng]);
+            }
+            renderManualRoute();
+        }, 150);
+        return;
+    }
+
+    const defaultLat = currentDestLat || -7.4435;
+    const defaultLng = currentDestLng || 112.7085;
+
+    // Zoom level 16 menampilkan nama jalan, kelurahan, dan perumahan dengan sangat jelas
+    manualPickerMap = L.map('manual-picker-map', {
+        scrollWheelZoom: true,
+        zoomControl: true,
+    }).setView([defaultLat, defaultLng], 16);
+
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap'
+    }).addTo(manualPickerMap);
+
+    const starDestIcon = L.divIcon({
+        className: 'custom-div-icon',
+        html: `<div class="custom-dest-marker" style="cursor:grab;">★</div>`,
+        iconSize: [32, 32],
+        iconAnchor: [16, 16],
+        popupAnchor: [0, -18]
+    });
+
+    manualMarker = L.marker([defaultLat, defaultLng], {
+        draggable: true,
+        icon: starDestIcon
+    }).addTo(manualPickerMap);
+
+    manualMarker.bindPopup(`<b>🏁 Titik Pengantaran:</b><br><small id="manual-marker-popup-text">${currentDestAddr || 'Titik pengantaran pesanan'}</small><br><span style="font-size:10px; color:#2563EB; font-weight:bold;">💡 Geser pin bintang ★ atau ketuk peta untuk pindah</span>`);
+
+    // Real-time dragging: garis rute langsung mengikuti pergerakan pin bintang secara instan (60fps)
+    manualMarker.on('drag', function(e) {
+        const latLng = e.latlng;
+        if (manualRoutePolyline && currentManualRouteCoords.length > 0) {
+            currentManualRouteCoords[currentManualRouteCoords.length - 1] = [latLng.lat, latLng.lng];
+            manualRoutePolyline.setLatLngs(currentManualRouteCoords);
+        }
+        const hint = document.getElementById('manual-map-hint');
+        if (hint) hint.innerText = `Menggeser pin (${latLng.lat.toFixed(4)}, ${latLng.lng.toFixed(4)})...`;
+    });
+
+    manualMarker.on('dragend', function(e) {
+        const newPos = e.target.getLatLng();
+        handleMapManualPointSelected(newPos.lat, newPos.lng);
+    });
+
+    manualPickerMap.on('click', function(e) {
+        manualMarker.setLatLng(e.latlng);
+        if (manualRoutePolyline && currentManualRouteCoords.length > 0) {
+            currentManualRouteCoords[currentManualRouteCoords.length - 1] = [e.latlng.lat, e.latlng.lng];
+            manualRoutePolyline.setLatLngs(currentManualRouteCoords);
+        }
+        handleMapManualPointSelected(e.latlng.lat, e.latlng.lng);
+    });
+
+    renderManualRoute();
+
+    setTimeout(() => {
+        if (manualPickerMap) manualPickerMap.invalidateSize();
+    }, 250);
+}
+
+function handleMapManualPointSelected(lat, lng) {
+    if (currentMode !== 'manual') {
+        currentMode = 'manual';
+        const tabGps = document.getElementById('tab-btn-gps');
+        const tabSaved = document.getElementById('tab-btn-saved');
+        const tabManual = document.getElementById('tab-btn-manual');
+        const panelGps = document.getElementById('panel-location-gps');
+        const panelSaved = document.getElementById('panel-location-saved');
+        const panelManual = document.getElementById('panel-location-manual');
+
+        [tabGps, tabSaved, tabManual].forEach(t => {
+            if (t) t.className = 'py-1.5 px-1.5 rounded-lg transition flex items-center justify-center gap-1 text-slate-500 hover:text-slate-800';
+        });
+        if (tabManual) tabManual.className = 'py-1.5 px-1.5 rounded-lg transition flex items-center justify-center gap-1 bg-white text-rose-600 shadow-2xs';
+        if (panelGps) panelGps.classList.add('hidden');
+        if (panelSaved) panelSaved.classList.add('hidden');
+        if (panelManual) panelManual.classList.remove('hidden');
+    }
+
+    locationProfiles.manual.lat = lat;
+    locationProfiles.manual.lng = lng;
+
+    applyDestination(lat, lng, null, 'manual', { panMap: false, triggerRecalc: true });
+
+    clearTimeout(manualGeocodeTimer);
+    manualGeocodeTimer = setTimeout(async () => {
+        try {
+            const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`, {
+                headers: { 'Accept-Language': 'id' }
+            });
+            if (res.ok) {
+                const data = await res.json();
+                if (data && data.display_name) {
+                    const addr = data.address || {};
+                    let shortAddress = [
+                        addr.road || addr.amenity || addr.building || '',
+                        addr.neighbourhood || addr.suburb || addr.village || '',
+                        addr.city || addr.town || addr.county || ''
+                    ].filter(Boolean).join(', ');
+                    if (!shortAddress) shortAddress = data.display_name;
+
+                    locationProfiles.manual.address = shortAddress;
+                    applyDestination(lat, lng, shortAddress, 'manual', { panMap: false, triggerRecalc: false });
+                }
+            }
+        } catch (e) {
+            console.error('Reverse geocode error:', e);
+        }
+    }, 350);
+}
+
+function renderManualRoute() {
+    if (!manualPickerMap || typeof L === 'undefined') return;
+
+    if (!manualStopsGroup) {
+        manualStopsGroup = L.featureGroup().addTo(manualPickerMap);
+    } else {
+        manualStopsGroup.clearLayers();
+    }
+
+    if (manualRoutePolyline) {
+        manualPickerMap.removeLayer(manualRoutePolyline);
+        manualRoutePolyline = null;
+    }
+
+    currentManualRouteCoords = [];
+    const stopsToRender = CURRENT_ORDERED_STOPS || [];
+    const intermediateStops = [];
+
+    stopsToRender.forEach(stop => {
+        if (stop.id !== 'final_destination' && stop.type !== 'destination') {
+            intermediateStops.push(stop);
         }
     });
 
-    if (lat && lng && Number(lat) !== 0 && Number(lng) !== 0) {
-        if (inputLat) inputLat.value = lat;
-        if (inputLng) inputLng.value = lng;
-        recalculateRoute(lat, lng);
+    intermediateStops.forEach((stop, idx) => {
+        const sLat = parseFloat(stop.lat);
+        const sLng = parseFloat(stop.lng);
+        currentManualRouteCoords.push([sLat, sLng]);
+
+        const isDropoff = stop.action === 'dropoff';
+        const markerBg = isDropoff ? '#0284C7' : '#E11D48';
+        const badgeLabel = stop.badge || (isDropoff ? '🔵 Antar Penerima' : '🛒 Titik Jemput');
+
+        const markerIcon = L.divIcon({
+            className: 'custom-div-icon',
+            html: `<div class="custom-stop-marker" style="background:${markerBg}; width:24px; height:24px; font-size:10px;">${idx + 1}</div>`,
+            iconSize: [24, 24],
+            iconAnchor: [12, 12]
+        });
+
+        L.marker([sLat, sLng], { icon: markerIcon })
+            .bindPopup(`<b>Stop ${idx + 1}: ${stop.name}</b><br><span style="font-size:10px; color:${markerBg}; font-weight:bold;">${badgeLabel}</span><br><small>${stop.address}</small>`)
+            .addTo(manualStopsGroup);
+    });
+
+    const dLat = currentDestLat || (CURRENT_ORDERED_STOPS.length > 0 ? parseFloat(CURRENT_ORDERED_STOPS[0].lat) : -7.4435);
+    const dLng = currentDestLng || (CURRENT_ORDERED_STOPS.length > 0 ? parseFloat(CURRENT_ORDERED_STOPS[0].lng) : 112.7085);
+    currentManualRouteCoords.push([dLat, dLng]);
+
+    if (currentManualRouteCoords.length > 1) {
+        manualRoutePolyline = L.polyline(currentManualRouteCoords, {
+            color: '#E11D48',
+            weight: 3.5,
+            opacity: 0.85,
+            dashArray: '6, 6'
+        }).addTo(manualPickerMap);
     }
 }
 
@@ -1032,16 +1479,9 @@ async function searchManualAddress() {
     const searchInput = document.getElementById('manual_search_input');
     const feedback = document.getElementById('search-feedback-text');
     const btnSearch = document.getElementById('btn-search-manual');
-    const hiddenLocation = document.getElementById('delivery_location');
-    const hiddenDestAddr = document.getElementById('destination_address');
-    const manualAddrInput = document.getElementById('delivery_location_manual');
-    const inputLat = document.getElementById('destination_lat');
-    const inputLng = document.getElementById('destination_lng');
-    const routeDestDisplay = document.getElementById('route-dest-display');
-    const badge = document.getElementById('manual-status-badge');
 
     if (!searchInput || !searchInput.value.trim()) {
-        alert('Ketik alamat terlebih dahulu.');
+        alert('Ketik nama jalan atau daerah terlebih dahulu.');
         return;
     }
 
@@ -1061,19 +1501,15 @@ async function searchManualAddress() {
             const lng = parseFloat(place.lon);
             const shortName = place.display_name;
 
-            if (manualAddrInput) manualAddrInput.value = shortName;
-            if (hiddenLocation) hiddenLocation.value = shortName;
-            if (hiddenDestAddr) hiddenDestAddr.value = shortName;
-            if (inputLat) inputLat.value = lat;
-            if (inputLng) inputLng.value = lng;
-            if (routeDestDisplay) routeDestDisplay.innerText = shortName;
+            locationProfiles.manual.lat = lat;
+            locationProfiles.manual.lng = lng;
+            locationProfiles.manual.address = place.name || shortName;
 
-            if (badge) badge.classList.remove('hidden');
-            if (feedback) feedback.innerText = `✓ Titik ditemukan: ${place.name || query}`;
+            applyDestination(lat, lng, place.name || shortName, 'manual', { panMap: true, triggerRecalc: true });
 
-            recalculateRoute(lat, lng);
+            if (feedback) feedback.innerText = `✓ Lokasi ditemukan: ${(place.name || shortName).substring(0, 35)}`;
         } else {
-            if (feedback) feedback.innerText = 'Titik tidak ditemukan, coba ketik nama kota/kecamatan.';
+            if (feedback) feedback.innerText = 'Titik tidak ditemukan, coba ketik nama kota/kecamatan lebih spesifik.';
         }
     } catch (err) {
         console.error(err);
@@ -1084,17 +1520,11 @@ async function searchManualAddress() {
 }
 
 function detectDeviceLocation(isAutomatic = false) {
-    if (currentMode !== 'gps') return;
-
     const btnRefresh = document.getElementById('btn-gps-refresh-label');
-    const inputLocationGps = document.getElementById('delivery_location_gps');
-    const hiddenLocation = document.getElementById('delivery_location');
-    const hiddenDestAddr = document.getElementById('destination_address');
-    const inputLat = document.getElementById('destination_lat');
-    const inputLng = document.getElementById('destination_lng');
-    const routeDestDisplay = document.getElementById('route-dest-display');
-
-    if (!navigator.geolocation) return;
+    if (!navigator.geolocation) {
+        if (btnRefresh && !isAutomatic) btnRefresh.innerText = 'GPS Tidak Didukung Browser';
+        return;
+    }
 
     if (btnRefresh) btnRefresh.innerText = 'Membaca GPS...';
 
@@ -1103,8 +1533,11 @@ function detectDeviceLocation(isAutomatic = false) {
             const lat = position.coords.latitude;
             const lng = position.coords.longitude;
 
-            if (inputLat) inputLat.value = lat;
-            if (inputLng) inputLng.value = lng;
+            locationProfiles.gps.lat = lat;
+            locationProfiles.gps.lng = lng;
+            locationProfiles.gps.hasLiveGps = true;
+
+            let shortAddress = locationProfiles.gps.address;
 
             try {
                 const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`, {
@@ -1115,33 +1548,37 @@ function detectDeviceLocation(isAutomatic = false) {
                     const data = await res.json();
                     if (data && data.display_name) {
                         const addr = data.address || {};
-                        let shortAddress = [
+                        let parsed = [
                             addr.road || addr.amenity || addr.building || '',
                             addr.neighbourhood || addr.suburb || addr.village || '',
                             addr.city || addr.town || ''
                         ].filter(Boolean).join(', ');
 
-                        if (!shortAddress) shortAddress = data.display_name;
-
-                        if (inputLocationGps) inputLocationGps.value = shortAddress;
-                        if (hiddenLocation) hiddenLocation.value = shortAddress;
-                        if (hiddenDestAddr) hiddenDestAddr.value = shortAddress;
-                        if (routeDestDisplay) routeDestDisplay.innerText = shortAddress;
+                        if (parsed) shortAddress = parsed;
+                        else shortAddress = data.display_name;
                     }
                 }
-            } catch (e) {}
+            } catch (e) {
+                console.error('Reverse geocode error:', e);
+            }
+
+            locationProfiles.gps.address = shortAddress;
+
+            if (currentMode === 'gps') {
+                applyDestination(lat, lng, shortAddress, 'gps', { panMap: true });
+            }
 
             if (btnRefresh) btnRefresh.innerText = 'Perbarui Lokasi GPS';
-            recalculateRoute(lat, lng);
         },
         function (error) {
+            console.warn('Geolocation error:', error);
             if (btnRefresh) {
                 btnRefresh.innerText = error.code === error.PERMISSION_DENIED 
-                    ? 'Izin GPS Ditolak di Browser' 
+                    ? 'Izin GPS Ditolak' 
                     : 'GPS Belum Siap (Coba Lagi)';
                 setTimeout(() => {
                     btnRefresh.innerText = 'Perbarui Lokasi GPS';
-                }, 4000);
+                }, 3000);
             }
         },
         { enableHighAccuracy: true, timeout: 8000 }
@@ -1169,6 +1606,15 @@ function recalculateRoute(lat, lng) {
         const estimatedFare = data.estimated_fare;
         const totalItems = data.total_items_price !== undefined ? data.total_items_price : TOTAL_ITEMS_PRICE;
         TOTAL_ITEMS_PRICE = totalItems;
+        if (data.item_dp_total !== undefined) {
+            ITEM_DP_TOTAL = data.item_dp_total;
+        }
+        if (data.partner_items_price !== undefined) {
+            PARTNER_ITEMS_PRICE = data.partner_items_price;
+        }
+        if (data.manual_items_price !== undefined) {
+            MANUAL_ITEMS_PRICE = data.manual_items_price;
+        }
         currentDeliveryFare = estimatedFare;
 
         const inputFee = document.getElementById('delivery_fee_input');
@@ -1180,6 +1626,17 @@ function recalculateRoute(lat, lng) {
         const stickyDist = document.getElementById('sticky-distance-summary');
         if (stickyDist) stickyDist.innerText = `Termasuk ongkir (${totalDist} KM)`;
 
+        const bdDistBadge = document.getElementById('breakdown-distance-badge');
+        if (bdDistBadge) bdDistBadge.innerText = `${totalDist} KM`;
+
+        // Update merchant distance badges at top
+        document.querySelectorAll('.merchant-dist-km-val').forEach(el => {
+            el.innerText = `${totalDist} KM`;
+        });
+        document.querySelectorAll('.merchant-dist-desc-val').forEach(el => {
+            el.innerText = `${totalDist} KM dari toko`;
+        });
+
         refreshTotalDisplays();
 
         const bdItems = document.getElementById('breakdown-items-subtotal');
@@ -1188,8 +1645,18 @@ function recalculateRoute(lat, lng) {
         const bdFare = document.getElementById('breakdown-fare-total');
         if (bdFare) bdFare.innerText = formatRupiah(estimatedFare);
 
+        const bdExtraKmRow = document.getElementById('bd-extra-km-row');
         const bdExtraKm = document.getElementById('bd-extra-km');
-        if (bdExtraKm && data.extra_km_distance !== undefined) bdExtraKm.innerText = data.extra_km_distance;
+        const bdKmFare = document.getElementById('bd-km-fare');
+        if (bdExtraKmRow) {
+            if (data.extra_km_distance && Number(data.extra_km_distance) > 0) {
+                bdExtraKmRow.classList.remove('hidden');
+                if (bdExtraKm) bdExtraKm.innerText = data.extra_km_distance;
+                if (bdKmFare && data.km_fare !== undefined) bdKmFare.innerText = formatRupiah(data.km_fare);
+            } else {
+                bdExtraKmRow.classList.add('hidden');
+            }
+        }
 
         const bdExtraKmRate = document.getElementById('bd-extra-km-rate');
         if (bdExtraKmRate && data.extra_km_rate !== undefined) {
@@ -1206,7 +1673,6 @@ function recalculateRoute(lat, lng) {
             routeHeader.innerText = data.is_multi_store ? 'Rute Pengantaran Berantai' : 'Rute Pengantaran';
         }
 
-        const bdKmFare = document.getElementById('bd-km-fare');
         if (bdKmFare && data.km_fare !== undefined) bdKmFare.innerText = formatRupiah(data.km_fare);
 
         const bdStopsFare = document.getElementById('bd-stops-fare');
@@ -1235,127 +1701,49 @@ function recalculateRoute(lat, lng) {
         if (data.ordered_stops) {
             CURRENT_ORDERED_STOPS = data.ordered_stops;
         }
-        renderRouteOnMap(lat, lng, document.getElementById('delivery_location').value, CURRENT_ORDERED_STOPS);
+        if (manualPickerMap) {
+            renderManualRoute();
+        }
     })
     .catch(err => console.error(err));
 }
 
-function initCartMap() {
-    const mapElement = document.getElementById('cart-route-map');
-    if (!mapElement || typeof L === 'undefined') return;
-
-    if (cartMap !== null) {
-        cartMap.remove();
-        cartMap = null;
-    }
-
-    const defaultLat = CURRENT_ORDERED_STOPS.length > 0 ? parseFloat(CURRENT_ORDERED_STOPS[0].lat) : currentDestLat;
-    const defaultLng = CURRENT_ORDERED_STOPS.length > 0 ? parseFloat(CURRENT_ORDERED_STOPS[0].lng) : currentDestLng;
-
-    cartMap = L.map('cart-route-map', {
-        scrollWheelZoom: false,
-        zoomControl: true,
-    }).setView([defaultLat, defaultLng], 12);
-
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution: '&copy; OpenStreetMap'
-    }).addTo(cartMap);
-
-    cartMarkersGroup = L.featureGroup().addTo(cartMap);
-    renderRouteOnMap(currentDestLat, currentDestLng, currentDestAddr, CURRENT_ORDERED_STOPS);
-}
-
-function renderRouteOnMap(destLat, destLng, destAddr, customStops = null) {
-    if (!cartMap || !cartMarkersGroup || typeof L === 'undefined') return;
-
-    cartMarkersGroup.clearLayers();
-    if (cartRoutePolyline) {
-        cartMap.removeLayer(cartRoutePolyline);
-        cartRoutePolyline = null;
-    }
-
-    const stopsToRender = customStops || CURRENT_ORDERED_STOPS;
-    const latLngs = [];
-
-    if (!stopsToRender || stopsToRender.length === 0) {
-        latLngs.push([destLat, destLng]);
-        const destIcon = L.divIcon({
-            className: 'custom-div-icon',
-            html: `<div class="custom-dest-marker">★</div>`,
-            iconSize: [28, 28],
-            iconAnchor: [14, 14]
-        });
-        L.marker([destLat, destLng], { icon: destIcon })
-            .bindPopup(`<b>🏁 Alamat Tujuan Utama:</b><br><small>${destAddr}</small>`)
-            .addTo(cartMarkersGroup);
-        return;
-    }
-
-    let finalDestStop = null;
-    const intermediateStops = [];
-
-    stopsToRender.forEach(stop => {
-        if (stop.id === 'final_destination' || stop.type === 'destination') {
-            finalDestStop = stop;
-        } else {
-            intermediateStops.push(stop);
-        }
-    });
-
-    intermediateStops.forEach((stop, idx) => {
-        const sLat = parseFloat(stop.lat);
-        const sLng = parseFloat(stop.lng);
-        latLngs.push([sLat, sLng]);
-
-        const isDropoff = stop.action === 'dropoff';
-        const markerBg = isDropoff ? '#0284C7' : '#E11D48';
-        const badgeLabel = stop.badge || (isDropoff ? '🔵 Antar Penerima' : '🛒 Titik Jemput');
-
-        const markerIcon = L.divIcon({
-            className: 'custom-div-icon',
-            html: `<div class="custom-stop-marker" style="background:${markerBg};">${idx + 1}</div>`,
-            iconSize: [26, 26],
-            iconAnchor: [13, 13]
-        });
-
-        L.marker([sLat, sLng], { icon: markerIcon })
-            .bindPopup(`<b>Stop ${idx + 1}: ${stop.name}</b><br><span style="font-size:10px; color:${markerBg}; font-weight:bold;">${badgeLabel}</span><br><small>${stop.address}</small>`)
-            .addTo(cartMarkersGroup);
-    });
-
-    const dLat = finalDestStop ? parseFloat(finalDestStop.lat) : destLat;
-    const dLng = finalDestStop ? parseFloat(finalDestStop.lng) : destLng;
-    const dAddr = finalDestStop ? (finalDestStop.address || destAddr) : destAddr;
-    latLngs.push([dLat, dLng]);
-
-    const destIcon = L.divIcon({
-        className: 'custom-div-icon',
-        html: `<div class="custom-dest-marker">★</div>`,
-        iconSize: [28, 28],
-        iconAnchor: [14, 14]
-    });
-
-    L.marker([dLat, dLng], { icon: destIcon })
-        .bindPopup(`<b>🏁 Alamat Tujuan Utama:</b><br><small>${dAddr}</small>`)
-        .addTo(cartMarkersGroup);
-
-    if (latLngs.length > 1) {
-        cartRoutePolyline = L.polyline(latLngs, {
-            color: '#E11D48',
-            weight: 3.5,
-            opacity: 0.85,
-            dashArray: '6, 6'
-        }).addTo(cartMap);
-    }
-
-    if (cartMarkersGroup.getLayers().length > 0) {
-        cartMap.fitBounds(cartMarkersGroup.getBounds().pad(0.18));
-    }
-}
-
 document.addEventListener('DOMContentLoaded', () => {
-    initCartMap();
+    // 1. Inisialisasi peta interaktif langsung di awal
+    initManualPickerMap();
+
+    // 2. Set listener detail alamat manual
+    const manualInput = document.getElementById('delivery_location_manual');
+    if (manualInput) {
+        manualInput.addEventListener('input', function() {
+            const val = this.value;
+            locationProfiles.manual.address = val;
+            const hiddenLoc = document.getElementById('delivery_location');
+            const hiddenDest = document.getElementById('destination_address');
+            const routeDest = document.getElementById('route-dest-display');
+            if (hiddenLoc) hiddenLoc.value = val;
+            if (hiddenDest) hiddenDest.value = val;
+            if (routeDest) routeDest.innerText = val;
+        });
+    }
+
+    // 3. Set listener GPS textarea
+    const gpsInput = document.getElementById('delivery_location_gps');
+    if (gpsInput) {
+        gpsInput.addEventListener('input', function() {
+            const val = this.value;
+            locationProfiles.gps.address = val;
+            const hiddenLoc = document.getElementById('delivery_location');
+            const hiddenDest = document.getElementById('destination_address');
+            const routeDest = document.getElementById('route-dest-display');
+            if (hiddenLoc) hiddenLoc.value = val;
+            if (hiddenDest) hiddenDest.value = val;
+            if (routeDest) routeDest.innerText = val;
+        });
+    }
+
+    // 4. Inisialisasi status mode GPS di awal
+    applyDestination(currentDestLat, currentDestLng, currentDestAddr, 'gps', { panMap: true, triggerRecalc: false });
 });
 </script>
 @endsection

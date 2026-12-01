@@ -297,7 +297,7 @@
                         </p>
                     </div>
                     <div class="pt-2 flex flex-col sm:flex-row justify-center gap-2">
-                        <a href="{{ route('customer.orders.create') }}" class="bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs px-5 py-2.5 rounded-full transition shadow-md shadow-rose-600/20">
+                        <a href="{{ route('customer.orders.create', ['cat' => 'beli-antar']) }}" class="bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs px-5 py-2.5 rounded-full transition shadow-md shadow-rose-600/20">
                             + Buat Pesanan Manual
                         </a>
                         <a href="{{ route('customer.search') }}" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-4 py-2.5 rounded-full transition">

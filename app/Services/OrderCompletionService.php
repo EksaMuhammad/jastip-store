@@ -84,6 +84,17 @@ class OrderCompletionService
                     "Admin telah meninjau pengaduan dan menyelesaikan pesanan \"{$order->description}\". Pembayaran telah diteruskan ke dompet Anda."
                 );
             }
+        } elseif ($completedByRole === 'system') {
+            app(ChatService::class)->sendSystemMessage(
+                $order,
+                "Pesanan \"{$order->description}\" otomatis diselesaikan oleh sistem setelah batas waktu penerimaan berakhir. Dana telah diteruskan ke mitra jastiper."
+            );
+            if ($jastiper) {
+                \App\Services\WhatsAppService::sendMessage(
+                    $jastiper->phone_number,
+                    "Pesanan \"{$order->description}\" telah otomatis diselesaikan oleh sistem. Dana pembayaran telah diteruskan ke dompet Anda."
+                );
+            }
         } else {
             if ($jastiper) {
                 \App\Services\WhatsAppService::sendMessage(

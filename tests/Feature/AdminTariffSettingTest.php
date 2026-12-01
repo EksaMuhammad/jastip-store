@@ -49,7 +49,9 @@ class AdminTariffSettingTest extends TestCase
             ->assertSee('Master Pengaturan Tarif', false)
             ->assertSee('Simulasi Tarif Live')
             ->assertSee('rate_per_km')
-            ->assertSee('min_fare');
+            ->assertSee('min_fare')
+            ->assertSee('Batas Waktu Belanja (Status Diproses)')
+            ->assertSee('order_processing_timeout_minutes');
     }
 
     public function test_admin_can_update_tariffs_and_it_reflects_in_database()
@@ -182,5 +184,27 @@ class AdminTariffSettingTest extends TestCase
         $this->assertEquals('17500', Setting::get('category_multi_stop'));
         $this->assertEquals('35000', Setting::get('weight_berat'));
         $this->assertEquals('25000', Setting::get('min_topup_amount'));
+    }
+
+    public function test_admin_can_adjust_order_processing_and_search_timeouts()
+    {
+        $this->actingAs($this->admin, 'admin');
+
+        $payload = array_merge(TariffService::DEFAULTS, [
+            'order_processing_timeout_minutes' => 45,
+            'order_search_timeout_minutes' => 30,
+        ]);
+
+        $response = $this->post(route('admin.settings.tariffs.update'), $payload);
+
+        $response->assertRedirect(route('admin.settings.tariffs'))
+            ->assertSessionHas('success');
+
+        $this->assertEquals('45', Setting::get('order_processing_timeout_minutes'));
+        $this->assertEquals('30', Setting::get('order_search_timeout_minutes'));
+
+        $expirationService = app(\App\Services\OrderExpirationService::class);
+        $this->assertEquals(45, $expirationService->getProcessingTimeoutMinutes());
+        $this->assertEquals(30, $expirationService->getSearchTimeoutMinutes());
     }
 }

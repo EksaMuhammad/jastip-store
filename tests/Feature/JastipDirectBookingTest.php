@@ -41,6 +41,7 @@ class JastipDirectBookingTest extends TestCase
             'wilayah_id' => $this->wilayah->id,
             'radius_km' => 5.0,
             'is_available' => true,
+            'work_status' => Jastiper::STATUS_TERSEDIA,
         ]);
     }
 
@@ -117,6 +118,7 @@ class JastipDirectBookingTest extends TestCase
             ->set('category', 'beli-antar')
             ->set('weight_category', 'ringan')
             ->set('description', 'Titip Mie Gacoan Level 3')
+            ->set('estimated_item_price', 25000)
             ->set('origin_address', 'Mie Gacoan Lowokwaru')
             ->set('destination_address', 'Jl. Sukarno Hatta No 5')
             ->set('recipient_name', 'Budi')

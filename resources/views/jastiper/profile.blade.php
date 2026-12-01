@@ -98,7 +98,7 @@
         </div>
 
         {{-- ===== PENILAIAN ===== --}}
-        <a href="{{ route('jastiper.earnings') }}" class="flex items-center justify-between bg-white rounded-2xl shadow-[0_4px_15px_-4px_rgba(0,0,0,0.06)] border border-slate-100 px-5 py-4 hover:bg-slate-50 transition group">
+        <a href="{{ route('jastiper.reviews') }}" class="flex items-center justify-between bg-white rounded-2xl shadow-[0_4px_15px_-4px_rgba(0,0,0,0.06)] border border-slate-100 px-5 py-4 hover:bg-slate-50 transition group">
             <div class="flex items-center gap-3">
                 <div class="w-9 h-9 bg-slate-100 border border-slate-200 rounded-xl flex items-center justify-center text-slate-600 shrink-0">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"></path></svg>
@@ -113,7 +113,7 @@
                             <span class="text-slate-400">Belum ada ulasan</span>
                         @endif
                     </p>
-                </div>
+                </div> 
             </div>
             <svg class="w-4 h-4 text-slate-400 group-hover:text-slate-600 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7"></path></svg>
         </a>
@@ -131,7 +131,7 @@
                         <h3 class="font-display font-black text-base text-white">Tips Jastiper Handal</h3>
                     </div>
                     <p class="text-xs text-rose-100 leading-relaxed">Pelajari cara jadi Jastiper berpenghasilan tinggi dan dipercaya pelanggan.</p>
-                    <a href="{{ route('faq') }}" class="inline-block mt-3 bg-white text-rose-600 text-xs font-black py-1.5 px-4 rounded-full hover:bg-rose-50 transition shadow-sm">Lihat Panduan</a>
+                    <a href="{{ route('faq', ['from' => 'profile']) }}" class="inline-block mt-3 bg-white text-rose-600 text-xs font-black py-1.5 px-4 rounded-full hover:bg-rose-50 transition shadow-sm">Lihat Panduan</a>
                 </div>
                 <div class="shrink-0 w-16 h-16 bg-white/15 rounded-2xl flex items-center justify-center border border-white/20">
                     <svg class="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -146,7 +146,7 @@
             <p class="text-xs font-black text-slate-500 uppercase tracking-widest px-1 mb-3">Menu Lainnya</p>
             <div class="bg-white rounded-2xl shadow-[0_4px_15px_-4px_rgba(0,0,0,0.06)] border border-slate-100 overflow-hidden divide-y divide-slate-100">
 
-                <a href="{{ route('jastiper.earnings') }}" class="flex items-center gap-4 px-5 py-4 hover:bg-slate-50 transition group">
+                <a href="{{ route('jastiper.earnings', ['from' => 'profile']) }}" class="flex items-center gap-4 px-5 py-4 hover:bg-slate-50 transition group">
                     <div class="w-9 h-9 bg-slate-100 border border-slate-200 rounded-xl flex items-center justify-center text-slate-600 shrink-0 group-hover:bg-slate-200 transition">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                     </div>
@@ -157,7 +157,7 @@
                     <svg class="w-4 h-4 text-slate-300 group-hover:text-slate-500 shrink-0 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7"></path></svg>
                 </a>
 
-                <a href="{{ route('jastiper.area') }}" class="flex items-center gap-4 px-5 py-4 hover:bg-slate-50 transition group">
+                <a href="{{ route('jastiper.area', ['from' => 'profile']) }}" class="flex items-center gap-4 px-5 py-4 hover:bg-slate-50 transition group">
                     <div class="w-9 h-9 bg-slate-100 border border-slate-200 rounded-xl flex items-center justify-center text-slate-600 shrink-0 group-hover:bg-slate-200 transition">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
                     </div>
@@ -168,7 +168,7 @@
                     <svg class="w-4 h-4 text-slate-300 group-hover:text-slate-500 shrink-0 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7"></path></svg>
                 </a>
 
-                <a href="{{ route('jastiper.verification') }}" class="flex items-center gap-4 px-5 py-4 hover:bg-slate-50 transition group">
+                <a href="{{ route('jastiper.verification', ['from' => 'profile']) }}" class="flex items-center gap-4 px-5 py-4 hover:bg-slate-50 transition group">
                     <div class="w-9 h-9 bg-slate-100 border border-slate-200 rounded-xl flex items-center justify-center text-slate-600 shrink-0 group-hover:bg-slate-200 transition">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
                     </div>
@@ -190,7 +190,7 @@
                     <svg class="w-4 h-4 text-slate-300 group-hover:text-slate-500 shrink-0 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7"></path></svg>
                 </a>
 
-                <a href="{{ route('faq') }}" class="flex items-center gap-4 px-5 py-4 hover:bg-slate-50 transition group">
+                <a href="{{ route('faq', ['from' => 'profile']) }}" class="flex items-center gap-4 px-5 py-4 hover:bg-slate-50 transition group">
                     <div class="w-9 h-9 bg-slate-100 border border-slate-200 rounded-xl flex items-center justify-center text-slate-600 shrink-0 group-hover:bg-slate-200 transition">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                     </div>
@@ -201,13 +201,24 @@
                     <svg class="w-4 h-4 text-slate-300 group-hover:text-slate-500 shrink-0 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7"></path></svg>
                 </a>
 
-                <a href="{{ route('terms') }}" class="flex items-center gap-4 px-5 py-4 hover:bg-slate-50 transition group">
+                <a href="{{ route('terms', ['from' => 'profile']) }}" class="flex items-center gap-4 px-5 py-4 hover:bg-slate-50 transition group">
                     <div class="w-9 h-9 bg-slate-100 border border-slate-200 rounded-xl flex items-center justify-center text-slate-600 shrink-0 group-hover:bg-slate-200 transition">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path></svg>
                     </div>
                     <div class="flex-1">
                         <span class="font-semibold text-sm text-slate-800 group-hover:text-slate-900 transition">Syarat & Ketentuan</span>
                         <p class="text-[10px] text-slate-400 font-medium mt-0.5">Aturan penggunaan platform JastipKuy</p>
+                    </div>
+                    <svg class="w-4 h-4 text-slate-300 group-hover:text-slate-500 shrink-0 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7"></path></svg>
+                </a>
+
+                <a href="{{ route('privacy', ['from' => 'profile']) }}" class="flex items-center gap-4 px-5 py-4 hover:bg-slate-50 transition group">
+                    <div class="w-9 h-9 bg-slate-100 border border-slate-200 rounded-xl flex items-center justify-center text-slate-600 shrink-0 group-hover:bg-slate-200 transition">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
+                    </div>
+                    <div class="flex-1">
+                        <span class="font-semibold text-sm text-slate-800 group-hover:text-slate-900 transition">Kebijakan Privasi</span>
+                        <p class="text-[10px] text-slate-400 font-medium mt-0.5">Perlindungan & privasi data pengguna</p>
                     </div>
                     <svg class="w-4 h-4 text-slate-300 group-hover:text-slate-500 shrink-0 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7"></path></svg>
                 </a>

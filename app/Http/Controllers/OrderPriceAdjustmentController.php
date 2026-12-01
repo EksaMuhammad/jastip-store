@@ -159,6 +159,13 @@ class OrderPriceAdjustmentController extends Controller
             }
         } catch (\Throwable $e) {}
 
+        // Web Push Notification ke HP Customer
+        try {
+            app(\App\Services\WebPushService::class)->notifyPriceAdjustment($adjustment);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('[WebPush] Error notifyPriceAdjustment: ' . $e->getMessage());
+        }
+
         return response()->json([
             'success' => true,
             'message' => 'Pengajuan penyesuaian harga berhasil dikirim ke Chat.',

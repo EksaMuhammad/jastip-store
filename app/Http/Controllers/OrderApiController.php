@@ -82,6 +82,7 @@ class OrderApiController extends Controller
             ], 400);
         }
 
+        $coords = $wilayah->center_coordinates;
         $order = Order::create([
             'customer_id' => $customer->id,
             'wilayah_id' => $wilayah->id,
@@ -89,11 +90,11 @@ class OrderApiController extends Controller
             'weight_category' => 'ringan', // Default
             'description' => $request->input('description'),
             'origin_address' => $request->input('origin_address') ?: 'Lokasi Pin Peta Asal',
-            'origin_lat' => -7.9839, // Default Malang coordinates
-            'origin_lng' => 112.6214,
+            'origin_lat' => $request->input('origin_lat') ?: ($coords['lat'] ?? -7.4478),
+            'origin_lng' => $request->input('origin_lng') ?: ($coords['lng'] ?? 112.7183),
             'destination_address' => $request->input('destination_address'),
-            'destination_lat' => -7.9839,
-            'destination_lng' => 112.6214,
+            'destination_lat' => $request->input('destination_lat') ?: ($coords['lat'] ?? -7.4478),
+            'destination_lng' => $request->input('destination_lng') ?: ($coords['lng'] ?? 112.7183),
             'recipient_name' => $request->input('recipient_name'),
             'recipient_phone' => $request->input('recipient_phone'),
             'estimated_fare' => $request->input('estimated_fare'),

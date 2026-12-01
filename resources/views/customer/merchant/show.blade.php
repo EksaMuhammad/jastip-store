@@ -2,6 +2,14 @@
 
 @section('title', $merchant->name)
 
+@php
+    $cartCount = 0;
+    if (Auth::guard('customer')->check()) {
+        $cart = \App\Models\Cart::where('customer_id', Auth::guard('customer')->id())->first();
+        $cartCount = $cart ? $cart->cartItems()->sum('quantity') : 0;
+    }
+@endphp
+
 @section('content')
 <div class="min-h-screen bg-[#F3F4F6] pb-24 relative">
     
@@ -142,17 +150,16 @@
     </div>
 
     <!-- Sticky Floating Cart Widget (Only visible if something is added) -->
-    <!-- In a real app, this state would be managed globally via Alpine/Livewire. Here we use a simple static link for demonstration -->
-    <div class="fixed bottom-24 left-4 right-4 z-50">
+    <div id="sticky-cart-bar" class="fixed bottom-24 left-4 right-4 z-50 {{ $cartCount > 0 ? '' : 'hidden' }}">
         <a href="{{ route('customer.cart.index') }}" class="flex items-center justify-between bg-rose-600 text-white rounded-full p-4 shadow-lg shadow-rose-600/30 font-bold hover:bg-rose-700 transition">
             <div class="flex items-center gap-3">
                 <div class="bg-white/20 p-2 rounded-full relative">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"></path></svg>
-                    <span class="absolute -top-1 -right-1 bg-white text-rose-600 text-[10px] font-black w-4 h-4 rounded-full flex items-center justify-center" id="cart-counter">!</span>
+                    <span class="absolute -top-1 -right-1 bg-white text-rose-600 text-[10px] font-black min-w-4 h-4 px-1 rounded-full flex items-center justify-center {{ $cartCount > 0 ? '' : 'hidden' }}" id="cart-counter">{{ $cartCount }}</span>
                 </div>
                 <div class="flex flex-col">
                     <span class="text-sm">Lihat Keranjang</span>
-                    <span class="text-[10px] font-medium opacity-80">Harga estimasi</span>
+                    <span class="text-[10px] font-medium opacity-80" id="cart-subtext">{{ $cartCount }} item di keranjang</span>
                 </div>
             </div>
             <div class="flex items-center gap-1 text-sm">
@@ -176,13 +183,31 @@
         .then(response => response.json())
         .then(data => {
             if (data.success) {
-                // Animate counter or show toast
+                const count = data.cart_count || 1;
+                const stickyBar = document.getElementById('sticky-cart-bar');
                 const counter = document.getElementById('cart-counter');
-                counter.classList.add('animate-ping');
-                setTimeout(() => counter.classList.remove('animate-ping'), 500);
+                const subtext = document.getElementById('cart-subtext');
+
+                if (stickyBar) stickyBar.classList.remove('hidden');
+                if (counter) {
+                    counter.innerText = count;
+                    counter.classList.remove('hidden');
+                    counter.classList.add('animate-bounce');
+                    setTimeout(() => counter.classList.remove('animate-bounce'), 800);
+                }
+                if (subtext) {
+                    subtext.innerText = `${count} item di keranjang`;
+                }
+
+                if (typeof window.customerNotify === 'function') {
+                    window.customerNotify(data.message || 'Menu ditambahkan ke keranjang!', true);
+                }
             } else {
                 alert(data.error || 'Terjadi kesalahan');
             }
+        })
+        .catch(err => {
+            console.error('Error adding to cart:', err);
         });
     }
 </script>

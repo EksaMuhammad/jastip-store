@@ -2,6 +2,7 @@
 
 use Illuminate\Console\Scheduling\Schedule;
 use App\Services\PaymentService;
+use App\Services\OrderExpirationService;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -22,13 +23,57 @@ return Application::configure(basePath: dirname(__DIR__))
             ->everyMinute()
             ->name('payments:expire-overdue')
             ->withoutOverlapping();
+
+        // Auto-cancel pesanan yang mencari jastiper dan sudah lewat batas waktu (default 1 jam)
+        $schedule->call(function (OrderExpirationService $orderExpirationService) {
+            $orderExpirationService->expireUnmatchedSearchingOrders();
+        })
+            ->everyMinute()
+            ->name('orders:expire-unmatched')
+            ->withoutOverlapping();
+
+        // Auto-cancel pesanan diproses yang tidak ada update status dari jastiper selama 1 jam
+        $schedule->call(function (OrderExpirationService $orderExpirationService) {
+            $orderExpirationService->expireStaleProcessingOrders();
+        })
+            ->everyMinute()
+            ->name('orders:expire-stale-processing')
+            ->withoutOverlapping();
+
+        // Auto-complete pesanan tiba di tujuan jika customer tidak konfirmasi dalam 24 jam
+        $schedule->call(function (OrderExpirationService $orderExpirationService) {
+            $orderExpirationService->autoCompleteDeliveredOrders();
+        })
+            ->everyMinute()
+            ->name('orders:auto-complete-delivered')
+            ->withoutOverlapping();
     })
     ->withMiddleware(function (Middleware $middleware) {
+        $middleware->web(append: [
+            \App\Http\Middleware\UpdateCustomerActivity::class,
+        ]);
+
         // Percayai header dari reverse proxy (cloudflared tunnel) supaya Laravel
         // tahu request aslinya HTTPS dan generate URL asset dengan skema yang benar.
         $middleware->trustProxies(at: '*');
 
         $middleware->redirectGuestsTo(function (\Illuminate\Http\Request $request) {
+            // Jika user adalah jastiper yang sedang aktif, arahkan ke portal jastiper alih-alih form login
+            if (\Illuminate\Support\Facades\Auth::guard('jastiper')->check()) {
+                if ($request->is('customer/profile*')) {
+                    return route('jastiper.profile');
+                }
+                return route('jastiper.dashboard');
+            }
+
+            // Jika user adalah customer yang sedang aktif, arahkan ke portal customer alih-alih form login
+            if (\Illuminate\Support\Facades\Auth::guard('customer')->check()) {
+                if ($request->is('jastiper/profile*')) {
+                    return route('customer.profile');
+                }
+                return route('customer.dashboard');
+            }
+
             if ($request->is('admin') || $request->is('admin/*')) {
                 return route('admin.login');
             }
@@ -41,14 +86,28 @@ return Application::configure(basePath: dirname(__DIR__))
             return route('login');
         });
 
-        // Webhook Midtrans dipanggil server-to-server (bukan dari browser session
-        // kita), jadi tidak akan pernah bawa CSRF token. Validitas payload divalidasi
-        // sendiri via signature di dalam PaymentService::handleWebhook().
+        // Endpoint webhook dan aksi real-time AJAX / PWA yang diproteksi oleh guard auth
+        // dikecualikan dari pengecekan ketat CSRF token statis untuk mencegah 'Token Mismatch'
+        // saat aplikasi berjalan lama di latar belakang smartphone (PWA/mobile browser).
         $middleware->validateCsrfTokens(except: [
             'webhooks/midtrans',
             'api/*',
             'livewire/*',
             'livewire-*/*',
+            'jastiper/orders/*',
+            'jastiper/checkin',
+            'jastiper/checkout',
+            'jastiper/work-status',
+            'jastiper/location*',
+            'jastiper/gps-status',
+            'jastiper/addons/*',
+            'customer/offers/*',
+            'customer/orders/*',
+            'customer/chats/*',
+            'customer/location*',
+            'customer/cart/calculate-route',
+            'customer/support-chat/*',
+            'customer/price-adjustments/*',
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
@@ -61,7 +120,17 @@ return Application::configure(basePath: dirname(__DIR__))
                 'input_token' => $request->input('_token'),
                 'session_token' => $request->hasSession() ? $request->session()->token() : 'NO_SESSION',
                 'session_id' => $request->hasSession() ? $request->session()->getId() : 'NO_SESSION_ID',
-                'cookies' => $request->cookies->all(),
             ]);
+
+            if ($request->expectsJson() || $request->isXmlHttpRequest() || $request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Sesi halaman Anda telah kedaluwarsa. Sistem telah menyegarkan sesi secara otomatis.',
+                    'session_expired' => true,
+                    'csrf_token' => csrf_token(),
+                ], 419);
+            }
+
+            return redirect()->back()->with('error', 'Sesi halaman Anda telah berakhir karena tidak aktif cukup lama. Silakan klik kembali.');
         });
     })->create();

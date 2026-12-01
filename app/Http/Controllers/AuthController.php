@@ -41,20 +41,32 @@ class AuthController extends Controller
         }
 
         if ($role === 'customer') {
+            if ($customer = Auth::guard('customer')->user()) {
+                $customer->forceFill(['is_online' => false])->saveQuietly();
+            }
             Auth::guard('customer')->logout();
             return redirect('/')->with('info', 'Berhasil keluar dari akun Customer.');
         }
 
         if ($role === 'jastiper') {
+            if ($jastiper = Auth::guard('jastiper')->user()) {
+                $jastiper->setWorkStatus(\App\Models\Jastiper::STATUS_OFFLINE);
+            }
             Auth::guard('jastiper')->logout();
             return redirect('/')->with('info', 'Berhasil keluar dari akun Jastiper.');
         }
 
         if (Auth::guard('customer')->check()) {
+            if ($customer = Auth::guard('customer')->user()) {
+                $customer->forceFill(['is_online' => false])->saveQuietly();
+            }
             Auth::guard('customer')->logout();
         }
 
         if (Auth::guard('jastiper')->check()) {
+            if ($j = Auth::guard('jastiper')->user()) {
+                $j->setWorkStatus(\App\Models\Jastiper::STATUS_OFFLINE);
+            }
             Auth::guard('jastiper')->logout();
         }
 

@@ -164,4 +164,46 @@ class OtpAuthTest extends TestCase
             ->assertSet('is_new_user', false)
             ->assertSet('phone_number', '81234567890');
     }
+
+    public function test_login_page_does_not_have_help_question_mark_button_and_terms_links_use_from_login(): void
+    {
+        $response = $this->get(route('login'));
+        $response->assertStatus(200);
+
+        // Tombol tanda tanya (?) sudah dihapus
+        $response->assertDontSee('title="Bantuan"', false);
+        $response->assertDontSee('Lanjut dengan Apple');
+        $response->assertDontSee('Lanjut dengan Google');
+
+        // Link terms dan privacy mengarah dengan parameter from=login
+        $response->assertSee(route('terms', ['from' => 'login']));
+        $response->assertSee(route('privacy', ['from' => 'login']));
+    }
+
+    public function test_terms_and_privacy_navigation_isolation_between_login_and_profile(): void
+    {
+        $customer = Customer::create([
+            'phone_number' => '089988776655',
+            'name' => 'Isolation Test Customer',
+            'password' => Hash::make('secret123'),
+        ]);
+
+        // 1. Akses dari login flow: walau sesi customer aktif, kembali HARUS ke login bukan ke profil
+        $responseFromLogin = $this->actingAs($customer, 'customer')
+            ->get(route('terms', ['from' => 'login']));
+
+        $responseFromLogin->assertStatus(200);
+        $responseFromLogin->assertSee('Kembali ke Halaman Masuk');
+        $responseFromLogin->assertSee(route('login'));
+        $responseFromLogin->assertDontSee('Kembali ke Profil');
+
+        // 2. Akses dari profil: kembali HARUS ke profil
+        $responseFromProfile = $this->actingAs($customer, 'customer')
+            ->get(route('terms', ['from' => 'profile']));
+
+        $responseFromProfile->assertStatus(200);
+        $responseFromProfile->assertSee('Kembali ke Profil');
+        $responseFromProfile->assertSee(route('customer.profile'));
+        $responseFromProfile->assertDontSee('Kembali ke Halaman Masuk');
+    }
 }

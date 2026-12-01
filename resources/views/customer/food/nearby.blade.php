@@ -35,21 +35,44 @@
             return;
         }
         this.detectingGps = true;
+        const self = this;
+        const handleSuccess = (pos) => {
+            const lat = pos.coords.latitude;
+            const lng = pos.coords.longitude;
+            const url = new URL(window.location.href);
+            url.searchParams.set('lat', lat);
+            url.searchParams.set('lng', lng);
+            url.searchParams.set('tab', 'terdekat');
+            window.location.href = url.toString();
+        };
+        const handleError = (err) => {
+            self.detectingGps = false;
+            let msg = 'Gagal mendeteksi lokasi GPS.';
+            if (err && err.code === 1) {
+                msg = 'Izin lokasi diblokir oleh browser. Ketuk ikon gembok 🔒 di sebelah alamat web browser atas -> Izin Situs -> Ubah Lokasi menjadi Izinkan.';
+            } else if (err && err.code === 2) {
+                msg = 'GPS di HP Anda tidak aktif. Silakan tarik tirai atas HP dan nyalakan tombol Lokasi / GPS.';
+            } else if (err && err.code === 3) {
+                msg = 'Pencarian sinyal satelit GPS habis waktu (sinyal dalam ruangan lemah). Coba berada di dekat jendela atau gunakan Wi-Fi.';
+            }
+            alert(msg);
+        };
+
+        // Two-tier GPS: Coba satelit akurat, fallback ke jaringan seluler/Wi-Fi
         navigator.geolocation.getCurrentPosition(
-            (pos) => {
-                const lat = pos.coords.latitude;
-                const lng = pos.coords.longitude;
-                const url = new URL(window.location.href);
-                url.searchParams.set('lat', lat);
-                url.searchParams.set('lng', lng);
-                url.searchParams.set('tab', 'terdekat');
-                window.location.href = url.toString();
+            handleSuccess,
+            (firstErr) => {
+                if (firstErr && firstErr.code === 1) {
+                    handleError(firstErr);
+                } else {
+                    navigator.geolocation.getCurrentPosition(
+                        handleSuccess,
+                        handleError,
+                        { enableHighAccuracy: false, timeout: 12000, maximumAge: 300000 }
+                    );
+                }
             },
-            (err) => {
-                this.detectingGps = false;
-                alert('Gagal mendeteksi lokasi GPS. Pastikan izin akses lokasi telah aktif pada browser Anda.');
-            },
-            { enableHighAccuracy: true, timeout: 8000 }
+            { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
         );
     }
 }">
@@ -232,13 +255,22 @@
 
     <!-- Resto List (Image 4 Card Layout) -->
     <div class="max-w-md mx-auto px-3.5 sm:px-4 space-y-3 pt-1">
+        <div class="bg-white border border-slate-200 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-xs">
+            <p class="text-[11px] font-semibold text-slate-700 leading-snug">Tidak menemukan makanan atau resto yang kamu cari?</p>
+            <a href="{{ route('customer.orders.create', ['cat' => 'beli-antar']) }}" class="shrink-0 bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] px-3 py-1.5 rounded-xl transition">
+                Pesan di sini
+            </a>
+        </div>
+
         @if($merchants->isEmpty())
             <div class="bg-white rounded-2xl p-8 border border-slate-100 text-center shadow-xs">
-                <p class="text-sm font-bold text-slate-700">Belum ada resto terdata di sekitar lokasi ini</p>
-                <p class="text-xs text-slate-400 mt-1">Coba gunakan filter jarak yang lebih luas atau cari di area lain.</p>
-                <a href="{{ route('customer.food.nearby') }}" class="inline-block mt-3 bg-rose-600 text-white font-bold text-xs px-4 py-2 rounded-xl transition">
-                    Tampilkan Semua Resto
-                </a>
+                <p class="text-sm font-bold text-slate-700">Belum ada resto yang terjangkau di {{ $detectedArea ?: 'sekitar lokasi ini' }}</p>
+                <p class="text-xs text-slate-400 mt-1">Tidak ada toko kuliner dalam radius {{ request('max_dist', 20) }} km dari posisi Anda saat ini.</p>
+                @if(request('q') || request('category_id') || request('max_dist'))
+                    <a href="{{ route('customer.food.nearby', ['tab' => $activeTab, 'lat' => $custLat, 'lng' => $custLng]) }}" class="inline-block mt-3 bg-rose-600 text-white font-bold text-xs px-4 py-2 rounded-xl transition">
+                        Reset Filter
+                    </a>
+                @endif
             </div>
         @else
             @foreach($merchants as $idx => $merchant)

@@ -10,12 +10,18 @@
         const container = document.getElementById('toast-container');
         if (!container) { alert(message); return; }
 
+        const isSuccess = (success === true);
+        let safeMessage = String(message || '');
+        if (safeMessage.toLowerCase().includes('csrf') || safeMessage.toLowerCase().includes('token mismatch')) {
+            safeMessage = 'Sesi Anda telah kedaluwarsa. Silakan muat ulang halaman.';
+        }
+
         const toast = document.createElement('div');
         toast.className = "pointer-events-auto bg-slate-900 text-white border-2 border-slate-900 p-4 rounded-sm flex items-center gap-3 animate-toast-slide-in text-xs font-bold tracking-wide transform transition-all duration-300"
-            + (success ? " shadow-[4px_4px_0px_0px_rgba(16,185,129,1)]" : " shadow-[4px_4px_0px_0px_rgba(244,63,94,1)]");
+            + (isSuccess ? " shadow-[4px_4px_0px_0px_rgba(16,185,129,1)]" : " shadow-[4px_4px_0px_0px_rgba(244,63,94,1)]");
         toast.innerHTML = `
-            <span class="text-base">${success ? '✅' : '⚠️'}</span>
-            <div><p class="font-sans font-semibold text-slate-100 normal-case">${message}</p></div>
+            <span class="text-base">${isSuccess ? '✅' : '⚠️'}</span>
+            <div><p class="font-sans font-semibold text-slate-100 normal-case">${safeMessage}</p></div>
         `;
         container.appendChild(toast);
         setTimeout(() => {
@@ -35,6 +41,9 @@
             cancelOrderUrlTemplate: config.cancelOrderUrlTemplate,
             paymentPageUrlTemplate: config.paymentPageUrlTemplate,
             orders: [],
+            checkinJastipers: config.initialCheckinJastipers || [],
+            customerLat: null,
+            customerLng: null,
             actionLoading: false,
             initialLoaded: false,
             pollHandle: null,
@@ -92,15 +101,51 @@
 
             init() {
                 this.fetchOrders();
-                this.pollHandle = setInterval(() => this.fetchOrders(true), 6000);
+                this.detectCustomerGps();
+
+                this.pollHandle = setInterval(() => {
+                    if (document.hidden) return;
+                    this.fetchOrders(true);
+                }, 5000);
+
+                document.addEventListener('visibilitychange', () => {
+                    if (!document.hidden) {
+                        this.fetchOrders(true);
+                    }
+                });
+            },
+
+            detectCustomerGps() {
+                if (!navigator.geolocation) return;
+                navigator.geolocation.getCurrentPosition(
+                    (pos) => {
+                        this.customerLat = pos.coords.latitude;
+                        this.customerLng = pos.coords.longitude;
+                        this.fetchOrders(true);
+                    },
+                    () => {},
+                    { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+                );
             },
 
             async fetchOrders(silent = false) {
                 try {
-                    const path = new URL(this.activeFeedUrl, window.location.origin).pathname;
-                    const res = await fetch(path, { headers: { 'Accept': 'application/json' } });
+                    const url = new URL(new URL(this.activeFeedUrl, window.location.origin).pathname, window.location.origin);
+                    if (this.customerLat !== null && this.customerLng !== null) {
+                        url.searchParams.set('lat', this.customerLat);
+                        url.searchParams.set('lng', this.customerLng);
+                    }
+                    const res = await fetch(url.pathname + url.search, { headers: { 'Accept': 'application/json' } });
                     const data = await res.json();
+                    if (data.csrf_token) {
+                        this.csrfToken = data.csrf_token;
+                        const metaCsrf = document.querySelector('meta[name="csrf-token"]');
+                        if (metaCsrf) metaCsrf.setAttribute('content', data.csrf_token);
+                    }
                     this.orders = data.orders || [];
+                    if (Array.isArray(data.checkin_jastipers)) {
+                        this.checkinJastipers = data.checkin_jastipers;
+                    }
                 } catch (e) {
                     // Polling diam-diam gagal (mis. koneksi putus sesaat) — jangan ganggu UI,
                     // biarkan coba lagi di siklus polling berikutnya.
@@ -149,17 +194,45 @@
                 this.actionLoading = true;
                 try {
                     const path = new URL(this.acceptOfferUrlTemplate.replace('__ID__', offerId), window.location.origin).pathname;
-                    const res = await fetch(path, {
+                    let res = await fetch(path, {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
                             'Accept': 'application/json',
+                            'X-Requested-With': 'XMLHttpRequest',
                             'X-CSRF-TOKEN': this.csrfToken,
                         },
+                        body: JSON.stringify({ _token: this.csrfToken }),
                     });
-                    const data = await res.json();
-                    customerNotify(data.message, data.success);
-                    if (data.success) await this.fetchOrders(true);
+
+                    if (res.status === 419) {
+                        try {
+                            const tr = await fetch('/csrf-token', { headers: { 'Accept': 'application/json' } });
+                            if (tr.ok) {
+                                const td = await tr.json();
+                                if (td && td.token) {
+                                    this.csrfToken = td.token;
+                                    res = await fetch(path, {
+                                        method: 'POST',
+                                        headers: {
+                                            'Content-Type': 'application/json',
+                                            'Accept': 'application/json',
+                                            'X-Requested-With': 'XMLHttpRequest',
+                                            'X-CSRF-TOKEN': this.csrfToken,
+                                        },
+                                        body: JSON.stringify({ _token: this.csrfToken }),
+                                    });
+                                }
+                            }
+                        } catch (reErr) {
+                            console.warn('Auto-refresh CSRF token failed:', reErr);
+                        }
+                    }
+
+                    const data = await res.json().catch(() => null);
+                    const isSuccess = !!(data && data.success === true);
+                    customerNotify(data?.message || (isSuccess ? 'Tawaran jastiper berhasil dipilih!' : 'Gagal memilih tawaran.'), isSuccess);
+                    if (isSuccess) await this.fetchOrders(true);
                 } catch (e) {
                     customerNotify('Gagal memilih tawaran. Coba lagi.', false);
                 } finally {
@@ -172,17 +245,45 @@
                 this.actionLoading = true;
                 try {
                     const path = new URL(this.expandRadiusUrlTemplate.replace('__ID__', orderId), window.location.origin).pathname;
-                    const res = await fetch(path, {
+                    let res = await fetch(path, {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
                             'Accept': 'application/json',
+                            'X-Requested-With': 'XMLHttpRequest',
                             'X-CSRF-TOKEN': this.csrfToken,
                         },
+                        body: JSON.stringify({ _token: this.csrfToken }),
                     });
-                    const data = await res.json();
-                    customerNotify(data.message, data.success);
-                    if (data.success) await this.fetchOrders(true);
+
+                    if (res.status === 419) {
+                        try {
+                            const tr = await fetch('/csrf-token', { headers: { 'Accept': 'application/json' } });
+                            if (tr.ok) {
+                                const td = await tr.json();
+                                if (td && td.token) {
+                                    this.csrfToken = td.token;
+                                    res = await fetch(path, {
+                                        method: 'POST',
+                                        headers: {
+                                            'Content-Type': 'application/json',
+                                            'Accept': 'application/json',
+                                            'X-Requested-With': 'XMLHttpRequest',
+                                            'X-CSRF-TOKEN': this.csrfToken,
+                                        },
+                                        body: JSON.stringify({ _token: this.csrfToken }),
+                                    });
+                                }
+                            }
+                        } catch (reErr) {
+                            console.warn('Auto-refresh CSRF token failed:', reErr);
+                        }
+                    }
+
+                    const data = await res.json().catch(() => null);
+                    const isSuccess = !!(data && data.success === true);
+                    customerNotify(data?.message || (isSuccess ? 'Radius berhasil diperluas!' : 'Gagal memperluas radius.'), isSuccess);
+                    if (isSuccess) await this.fetchOrders(true);
                 } catch (e) {
                     customerNotify('Gagal memperluas radius. Coba lagi.', false);
                 } finally {
@@ -197,17 +298,45 @@
                 this.actionLoading = true;
                 try {
                     const path = new URL(this.cancelOrderUrlTemplate.replace('__ID__', orderId), window.location.origin).pathname;
-                    const res = await fetch(path, {
+                    let res = await fetch(path, {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
                             'Accept': 'application/json',
+                            'X-Requested-With': 'XMLHttpRequest',
                             'X-CSRF-TOKEN': this.csrfToken,
                         },
+                        body: JSON.stringify({ _token: this.csrfToken }),
                     });
-                    const data = await res.json();
-                    customerNotify(data.message, data.success);
-                    if (data.success) await this.fetchOrders(true);
+
+                    if (res.status === 419) {
+                        try {
+                            const tr = await fetch('/csrf-token', { headers: { 'Accept': 'application/json' } });
+                            if (tr.ok) {
+                                const td = await tr.json();
+                                if (td && td.token) {
+                                    this.csrfToken = td.token;
+                                    res = await fetch(path, {
+                                        method: 'POST',
+                                        headers: {
+                                            'Content-Type': 'application/json',
+                                            'Accept': 'application/json',
+                                            'X-Requested-With': 'XMLHttpRequest',
+                                            'X-CSRF-TOKEN': this.csrfToken,
+                                        },
+                                        body: JSON.stringify({ _token: this.csrfToken }),
+                                    });
+                                }
+                            }
+                        } catch (reErr) {
+                            console.warn('Auto-refresh CSRF token failed:', reErr);
+                        }
+                    }
+
+                    const data = await res.json().catch(() => null);
+                    const isSuccess = !!(data && data.success === true);
+                    customerNotify(data?.message || (isSuccess ? 'Pesanan berhasil dibatalkan.' : 'Gagal membatalkan pesanan.'), isSuccess);
+                    if (isSuccess) await this.fetchOrders(true);
                 } catch (e) {
                     customerNotify('Gagal membatalkan pesanan. Coba lagi.', false);
                 } finally {
@@ -287,6 +416,24 @@
     }
 </script>
 
+@php
+    $initialCheckinJastipers = isset($checkinJastipers)
+        ? $checkinJastipers->take(4)->map(function ($cj) {
+            return [
+                'id' => $cj->id,
+                'name' => $cj->name,
+                'initials' => strtoupper(substr($cj->name, 0, 2)),
+                'rating' => $cj->badge ? number_format($cj->badge->avg_rating, 1) : '5.0',
+                'checkin_location' => $cj->checkin_location,
+                'booking_url' => route('customer.orders.create', [
+                    'jastiper_id' => $cj->id,
+                    'location' => $cj->checkin_location,
+                ]),
+            ];
+        })->values()
+        : collect([]);
+@endphp
+
 <div class="min-h-screen bg-[#F3F4F6] pb-16"
     x-data='customerDashboard({
         csrfToken: @json(csrf_token()),
@@ -295,6 +442,7 @@
         expandRadiusUrlTemplate: @json(route("customer.orders.expand-radius", ["id" => "__ID__"])),
         cancelOrderUrlTemplate: @json(route("customer.orders.cancel", ["id" => "__ID__"])),
         paymentPageUrlTemplate: @json(route("customer.orders.payment.page", ["id" => "__ID__"])),
+        initialCheckinJastipers: @json($initialCheckinJastipers),
     })'
 >
     <!-- Desktop Search Header & Chat (Gojek App Bar Style) -->
@@ -613,7 +761,7 @@
         @endforeach
 
         <!-- JastipKuy Services Row (Menu Grid: 4 Layanan Utama) -->
-        <div class="bg-white border border-slate-200/80 p-4 sm:p-5 rounded-3xl shadow-sm space-y-3.5">
+        <div id="layanan-jastip" class="bg-white border border-slate-200/80 p-4 sm:p-5 rounded-3xl shadow-sm space-y-3.5">
             <h3 class="font-display font-black text-xs text-slate-800 uppercase tracking-wider">Layanan Belanja Jastip</h3>
             
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3.5">
@@ -649,9 +797,16 @@
             </div>
         </div>
 
-        <!-- Jastiper Check-in Siaga di Lokasi (Booking Langsung) -->
-        @if(isset($checkinJastipers) && $checkinJastipers->isNotEmpty())
-        <div class="bg-white border border-slate-200/80 p-4 sm:p-5 rounded-3xl shadow-sm space-y-3">
+        <!-- Jastiper Check-in Siaga di Lokasi (Booking Langsung — Live Real-time Tanpa Refresh) -->
+        <div x-show="checkinJastipers.length > 0"
+             x-transition:enter="transition ease-out duration-200"
+             x-transition:enter-start="opacity-0 -translate-y-1"
+             x-transition:enter-end="opacity-100 translate-y-0"
+             x-transition:leave="transition ease-in duration-200"
+             x-transition:leave-start="opacity-100"
+             x-transition:leave-end="opacity-0"
+             x-cloak
+             class="bg-white border border-slate-200/80 p-4 sm:p-5 rounded-3xl shadow-sm space-y-3">
             <div class="flex items-center justify-between">
                 <div class="flex items-center gap-2">
                     <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
@@ -668,30 +823,25 @@
             </p>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                @foreach($checkinJastipers->take(4) as $cj)
-                <div class="bg-slate-50 border border-slate-200/80 hover:border-rose-300 rounded-2xl p-3 flex items-center justify-between gap-3 transition">
-                    <div class="flex items-center gap-2.5 min-w-0">
-                        <div class="w-9 h-9 rounded-full bg-slate-900 text-rose-500 font-black text-xs flex items-center justify-center shrink-0 border border-slate-800 shadow-xs">
-                            {{ strtoupper(substr($cj->name, 0, 2)) }}
-                        </div>
-                        <div class="min-w-0">
-                            <div class="flex items-center gap-1.5">
-                                <span class="font-bold text-xs text-slate-800 truncate">{{ $cj->name }}</span>
-                                <span class="text-[9px] text-amber-500 font-bold shrink-0">⭐ {{ $cj->badge ? number_format($cj->badge->avg_rating, 1) : '5.0' }}</span>
+                <template x-for="cj in checkinJastipers" :key="cj.id">
+                    <div class="bg-slate-50 border border-slate-200/80 hover:border-rose-300 rounded-2xl p-3 flex items-center justify-between gap-3 transition">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                            <div class="w-9 h-9 rounded-full bg-slate-900 text-rose-500 font-black text-xs flex items-center justify-center shrink-0 border border-slate-800 shadow-xs" x-text="cj.initials"></div>
+                            <div class="min-w-0">
+                                <div class="flex items-center gap-1.5">
+                                    <span class="font-bold text-xs text-slate-800 truncate" x-text="cj.name"></span>
+                                    <span class="text-[9px] text-amber-500 font-bold shrink-0" x-text="'⭐ ' + cj.rating"></span>
+                                </div>
+                                <span class="text-[10px] text-emerald-700 font-bold flex items-center gap-1 truncate mt-0.5" x-text="'📍 ' + cj.checkin_location"></span>
                             </div>
-                            <span class="text-[10px] text-emerald-700 font-bold flex items-center gap-1 truncate mt-0.5">
-                                📍 {{ $cj->checkin_location }}
-                            </span>
                         </div>
+                        <a :href="cj.booking_url" class="shrink-0 bg-rose-600 hover:bg-rose-700 text-white font-black text-[9px] px-3 py-2 rounded-xl uppercase tracking-wider shadow-xs transition">
+                            Titip Sini
+                        </a>
                     </div>
-                    <a href="{{ route('customer.orders.create') }}?jastiper_id={{ $cj->id }}&location={{ urlencode($cj->checkin_location) }}" class="shrink-0 bg-rose-600 hover:bg-rose-700 text-white font-black text-[9px] px-3 py-2 rounded-xl uppercase tracking-wider shadow-xs transition">
-                        Titip Sini
-                    </a>
-                </div>
-                @endforeach
+                </template>
             </div>
         </div>
-        @endif
 
         <!-- Promos Ads Banner Carousel -->
         @if($adsPromos->count() > 0)
@@ -749,8 +899,8 @@
                         </div>
                     </div>
 
-                    <a href="{{ route('customer.orders.create') }}" class="inline-flex items-center justify-center bg-rose-600 hover:bg-rose-700 text-white font-bold text-[9px] px-4 py-2.5 rounded-full transition uppercase tracking-wider whitespace-nowrap shadow-sm">
-                        Pesan Jastip
+                    <a href="#layanan-jastip" class="inline-flex items-center justify-center bg-rose-600 hover:bg-rose-700 text-white font-bold text-[9px] px-4 py-2.5 rounded-full transition uppercase tracking-wider whitespace-nowrap shadow-sm">
+                        Pilih Layanan
                     </a>
                 </div>
             </div>
@@ -822,34 +972,98 @@
 
                         <!-- Banner Bayar Sekarang: muncul begitu order 'menunggu_pembayaran' -->
                         <template x-if="needsPayment(order)">
-                            <a :href="paymentUrl(order)"
-                                class="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold text-[9px] py-2.5 rounded-xl transition uppercase tracking-wide flex items-center justify-center gap-1.5 shadow-xs">
-                                <svg class="w-3.5 h-3.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
-                                <span>Bayar Sekarang</span>
-                            </a>
+                            <div class="space-y-1.5 w-full">
+                                <a :href="paymentUrl(order)"
+                                    class="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold text-[9px] py-2.5 rounded-xl transition uppercase tracking-wide flex items-center justify-center gap-1.5 shadow-xs">
+                                    <svg class="w-3.5 h-3.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+                                    <span>Bayar Sekarang</span>
+                                </a>
+                                <button type="button" @click="cancelOrder(order.id)" :disabled="actionLoading"
+                                    class="w-full bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 border border-slate-200 hover:border-rose-200 font-bold text-[9px] py-2 rounded-xl transition uppercase tracking-wide flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer">
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                                    <span>Batalkan Pesanan</span>
+                                </button>
+                            </div>
                         </template>
 
                         <!-- Banner Menunggu Verifikasi Admin -->
                         <template x-if="order.status === 'menunggu_pembayaran' && order.has_uploaded_proof">
-                            <a :href="paymentUrl(order)"
-                                class="w-full bg-orange-500 hover:bg-orange-600 text-white font-bold text-[9px] py-2.5 rounded-xl transition uppercase tracking-wide flex items-center justify-center gap-1.5 shadow-xs">
-                                <svg class="w-3.5 h-3.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-                                <span>Menunggu Verifikasi Admin</span>
-                            </a>
+                            <div class="space-y-1.5 w-full">
+                                <a :href="paymentUrl(order)"
+                                    class="w-full bg-orange-500 hover:bg-orange-600 text-white font-bold text-[9px] py-2.5 rounded-xl transition uppercase tracking-wide flex items-center justify-center gap-1.5 shadow-xs">
+                                    <svg class="w-3.5 h-3.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                                    <span>Menunggu Verifikasi Admin</span>
+                                </a>
+                                <button type="button" @click="cancelOrder(order.id)" :disabled="actionLoading"
+                                    class="w-full bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 border border-slate-200 hover:border-rose-200 font-bold text-[9px] py-2 rounded-xl transition uppercase tracking-wide flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer">
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                                    <span>Batalkan Pesanan</span>
+                                </button>
+                            </div>
                         </template>
 
-                        <!-- Konfirmasi Terima Barang: muncul saat order 'tiba_tujuan' -->
+                        <!-- Konfirmasi Terima Barang & Verifikasi Nota Akhir: muncul saat order 'tiba_tujuan' -->
                         <template x-if="order.status === 'tiba_tujuan'">
-                            <div class="flex gap-2">
-                                <form :action="`/customer/orders/${order.id}/confirm`" method="POST" class="w-full">
-                                    @csrf
-                                    <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[9px] py-2.5 rounded-xl transition uppercase tracking-wide shadow-sm text-center block focus:outline-none">
-                                        Konfirmasi Diterima
-                                    </button>
-                                </form>
-                                <a :href="`/customer/orders/${order.id}/report`" class="w-full bg-white border border-amber-500 hover:bg-amber-50 text-amber-600 font-bold text-[9px] py-2.5 rounded-xl transition uppercase tracking-wide shadow-sm text-center block flex items-center justify-center">
-                                    Barang Tidak Sesuai
-                                </a>
+                            <div class="space-y-2">
+                                <template x-if="order.settlement_summary">
+                                    <div class="bg-amber-50/80 border border-amber-200 rounded-xl p-3 space-y-2 text-[10px]">
+                                        <div class="flex items-center justify-between">
+                                            <span class="font-black text-amber-900 uppercase tracking-wide">🧾 Verifikasi Nota Akhir Toko</span>
+                                            <span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-white border border-amber-200 text-amber-800" x-text="order.settlement_summary.status_label"></span>
+                                        </div>
+
+                                        <div class="grid grid-cols-2 gap-2" x-show="order.delivery_photo_url || order.receipt_photo_url">
+                                            <a x-show="order.delivery_photo_url" :href="order.delivery_photo_url" target="_blank" class="block rounded-lg overflow-hidden border border-slate-200 bg-white">
+                                                <img :src="order.delivery_photo_url" class="w-full h-20 object-cover" alt="Foto Pesanan Diantar">
+                                                <span class="block text-[9px] font-bold text-center text-slate-700 py-1">Foto Diantar</span>
+                                            </a>
+                                            <a x-show="order.receipt_photo_url" :href="order.receipt_photo_url" target="_blank" class="block rounded-lg overflow-hidden border border-amber-200 bg-white">
+                                                <img :src="order.receipt_photo_url" class="w-full h-20 object-cover" alt="Foto Nota Akhir">
+                                                <span class="block text-[9px] font-bold text-center text-amber-800 py-1">Foto Nota Akhir</span>
+                                            </a>
+                                        </div>
+
+                                        <div class="bg-white rounded-lg p-2 border border-amber-100 space-y-1">
+                                            <div class="flex justify-between text-slate-600">
+                                                <span>Estimasi Dibayar Awal:</span>
+                                                <span class="font-bold text-slate-800" x-text="'Rp ' + Number(order.settlement_summary.prepaid_items_total).toLocaleString('id-ID')"></span>
+                                            </div>
+                                            <div class="flex justify-between text-slate-600">
+                                                <span>Total Nota Akhir:</span>
+                                                <span class="font-black text-slate-900" x-text="'Rp ' + Number(order.settlement_summary.actual_items_total).toLocaleString('id-ID')"></span>
+                                            </div>
+                                            <div class="pt-1 border-t border-slate-100 flex justify-between font-black"
+                                                 :class="order.settlement_summary.type === 'cash_addition' ? 'text-rose-600' : (order.settlement_summary.type === 'refund' ? 'text-emerald-600' : 'text-slate-700')">
+                                                <span x-text="order.settlement_summary.type_label + ':'"></span>
+                                                <span x-text="(order.settlement_summary.difference > 0 ? '+' : (order.settlement_summary.difference < 0 ? '-' : '')) + 'Rp ' + Number(order.settlement_summary.abs_difference).toLocaleString('id-ID')"></span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </template>
+
+                                <div class="flex gap-2">
+                                    <form :action="`/customer/orders/${order.id}/confirm`" method="POST" class="w-full">
+                                        @csrf
+                                        <input type="hidden" name="settlement_action" value="approve">
+                                        <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[9px] py-2.5 rounded-xl transition uppercase tracking-wide shadow-sm text-center block focus:outline-none cursor-pointer">
+                                            <span x-text="order.settlement_summary ? '✓ ACC Nota & Selesai' : 'Konfirmasi Diterima'"></span>
+                                        </button>
+                                    </form>
+                                    <template x-if="order.settlement_summary">
+                                        <form :action="`/customer/orders/${order.id}/confirm`" method="POST" class="w-full">
+                                            @csrf
+                                            <input type="hidden" name="settlement_action" value="reject">
+                                            <button type="submit" class="w-full bg-white border border-rose-500 hover:bg-rose-50 text-rose-600 font-bold text-[9px] py-2.5 rounded-xl transition uppercase tracking-wide shadow-sm text-center block cursor-pointer">
+                                                Nominal Tidak Sesuai
+                                            </button>
+                                        </form>
+                                    </template>
+                                    <template x-if="!order.settlement_summary">
+                                        <a :href="`/customer/orders/${order.id}/report`" class="w-full bg-white border border-amber-500 hover:bg-amber-50 text-amber-600 font-bold text-[9px] py-2.5 rounded-xl transition uppercase tracking-wide shadow-sm text-center block flex items-center justify-center">
+                                            Barang Tidak Sesuai
+                                        </a>
+                                    </template>
+                                </div>
                             </div>
                         </template>
 
@@ -938,7 +1152,16 @@
                                 </div>
 
                                 <div x-show="isTimeout(order)" x-cloak class="mt-2 bg-amber-50 border border-amber-100 rounded-xl p-3 space-y-2">
-                                    <p class="text-[9px] font-semibold text-amber-700">Belum ada tawaran cocok?</p>
+                                    <div class="flex items-center justify-between gap-1">
+                                        <p class="text-[9px] font-semibold text-amber-800">Belum ada tawaran cocok?</p>
+                                        <template x-if="order.search_remaining_minutes !== undefined && order.search_remaining_minutes > 0">
+                                            <span class="text-[8px] font-mono font-bold text-amber-700 bg-amber-200/60 px-1.5 py-0.5 rounded-full"
+                                                  x-text="'Auto-batal dlm ' + order.search_remaining_minutes + ' mnt'"></span>
+                                        </template>
+                                    </div>
+                                    <p class="text-[8px] text-amber-700/90 leading-tight">
+                                        Jika dalam 1 jam belum menemukan jastiper, pesanan otomatis dibatalkan sistem. Anda dapat memperluas jangkauan pencarian atau membatalkan pesanan sekarang.
+                                    </p>
                                     <div class="grid grid-cols-2 gap-2">
                                         <button type="button" @click="expandRadius(order.id)" :disabled="actionLoading"
                                             class="bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-bold text-[9px] py-2 rounded-xl transition uppercase tracking-wide">

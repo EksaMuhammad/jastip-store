@@ -20,6 +20,7 @@ new class extends Component
     public string $password = ''; // For registration
     public string $login_password = ''; // For password-based login
     public string $otp_input = '';
+    public string $hp_honeypot = ''; // Honeypot bot trap (invisible to users)
 
     // State management
     public int $step = 0; // 0 = Welcome/Pembuka, 1 = Input (Phone / Register / Login Password), 2 = OTP verification
@@ -166,6 +167,20 @@ new class extends Component
      */
     public function startOtpProcess()
     {
+        // 1. Honeypot check (jika bot mengisi field tersembunyi, tolak seketika)
+        if (!empty($this->hp_honeypot)) {
+            abort(422, 'Bot submission rejected.');
+        }
+
+        // 2. IP-based rate limiting (15x per menit per IP)
+        $ipKey = 'auth-start:' . request()->ip();
+        if (RateLimiter::tooManyAttempts($ipKey, 15)) {
+            $seconds = RateLimiter::availableIn($ipKey);
+            $this->error_message = "Terlalu banyak permintaan dari IP Anda. Coba lagi dalam {$seconds} detik.";
+            return;
+        }
+        RateLimiter::hit($ipKey, 60);
+
         $this->resetErrorBag();
         $this->error_message = '';
         $this->success_message = '';
@@ -218,6 +233,18 @@ new class extends Component
      */
     public function loginWithPassword()
     {
+        if (!empty($this->hp_honeypot)) {
+            abort(422, 'Bot submission rejected.');
+        }
+
+        $ipLoginKey = 'login-pass-ip:' . request()->ip();
+        if (RateLimiter::tooManyAttempts($ipLoginKey, 10)) {
+            $seconds = RateLimiter::availableIn($ipLoginKey);
+            $this->error_message = "Terlalu banyak percobaan login dari IP ini. Coba lagi dalam {$seconds} detik.";
+            return;
+        }
+        RateLimiter::hit($ipLoginKey, 60);
+
         $this->resetErrorBag();
         $this->error_message = '';
 
@@ -260,6 +287,12 @@ new class extends Component
         RateLimiter::clear($rateLimitKey);
 
         // Login
+        if ($this->role === 'customer') {
+            $user->forceFill(['last_active_at' => now(), 'is_online' => true])->saveQuietly();
+        } elseif ($this->role === 'jastiper') {
+            $user->forceFill(['work_status' => 'tersedia', 'is_available' => true])->saveQuietly();
+        }
+
         Auth::guard($this->role)->login($user);
         session()->regenerate();
 
@@ -332,6 +365,18 @@ new class extends Component
      */
     public function registerAndSendOtp()
     {
+        if (!empty($this->hp_honeypot)) {
+            abort(422, 'Bot submission rejected.');
+        }
+
+        $ipRegKey = 'register-ip:' . request()->ip();
+        if (RateLimiter::tooManyAttempts($ipRegKey, 5)) {
+            $seconds = RateLimiter::availableIn($ipRegKey);
+            $this->error_message = "Terlalu banyak pendaftaran dari IP ini. Silakan coba lagi dalam {$seconds} detik.";
+            return;
+        }
+        RateLimiter::hit($ipRegKey, 60);
+
         $this->resetErrorBag();
         $this->error_message = '';
         $this->success_message = '';
@@ -510,6 +555,12 @@ new class extends Component
         // Pastikan dompet (wallet) sudah dibuat
         if (!$user->wallet) {
             $user->wallet()->create(['balance' => 500000]);
+        }
+
+        if ($this->role === 'customer') {
+            $user->forceFill(['last_active_at' => now(), 'is_online' => true])->saveQuietly();
+        } elseif ($this->role === 'jastiper') {
+            $user->forceFill(['work_status' => 'tersedia', 'is_available' => true])->saveQuietly();
         }
 
         Auth::guard($this->role)->login($user);
@@ -734,11 +785,6 @@ new class extends Component
                     @endif
 
                     <div class="flex items-center gap-2">
-                        <!-- Help Icon Button -->
-                        <button type="button" onclick="showMaintenanceToast(event)" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center text-xs font-bold hover:bg-slate-200 transition" title="Bantuan">
-                            ?
-                        </button>
-                        
                         <!-- Language Pill -->
                         <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200 cursor-pointer transition">
                             <svg class="w-3.5 h-3.5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3.6 9h16.8M3.6 15h16.8"></path></svg>
@@ -808,8 +854,8 @@ new class extends Component
                             <div class="space-y-4 pt-4 border-t border-slate-100">
                                 <p class="text-[11px] text-slate-400 text-center leading-normal">
                                     Dengan melanjutkan, saya setuju data pribadi saya diproses sesuai 
-                                    <a href="{{ route('terms') }}" class="text-rose-600 font-semibold hover:underline" target="_blank">Ketentuan Layanan</a> & 
-                                    <a href="{{ route('privacy') }}" class="text-rose-600 font-semibold hover:underline" target="_blank">Kebijakan Privasi JastipKuy</a>.
+                                    <a href="{{ route('terms', ['from' => 'login']) }}" class="text-rose-600 font-semibold hover:underline">Ketentuan Layanan</a> & 
+                                    <a href="{{ route('privacy', ['from' => 'login']) }}" class="text-rose-600 font-semibold hover:underline">Kebijakan Privasi JastipKuy</a>.
                                 </p>
 
                                 <button type="button" wire:click="goToPhoneStep" class="w-full bg-rose-600 hover:bg-rose-700 active:scale-[0.99] text-white font-extrabold text-sm py-3.5 px-4 rounded-2xl shadow-lg shadow-rose-600/25 transition duration-200 flex items-center justify-center gap-2">
@@ -825,6 +871,12 @@ new class extends Component
                         <div class="flex-1 flex flex-col justify-between py-1">
                             
                             <form wire:submit.prevent="{{ $is_new_user ? 'registerAndSendOtp' : ($show_password_field ? 'loginWithPassword' : 'startOtpProcess') }}" class="space-y-5">
+                                
+                                <!-- Honeypot Bot Trap (invisible to humans, catches bots) -->
+                                <div style="position: absolute; left: -9999px; top: -9999px; opacity: 0; pointer-events: none; width: 0; height: 0;" aria-hidden="true">
+                                    <label for="contact_website_bot_trap">Leave this field blank</label>
+                                    <input type="text" id="contact_website_bot_trap" wire:model="hp_honeypot" tabindex="-1" autocomplete="off" />
+                                </div>
                                 
                                 <div>
                                     @if ($is_new_user)
@@ -1018,26 +1070,6 @@ new class extends Component
                                 </div>
 
                             </form>
-
-                            <!-- Social Login Divider (Gojek Reference style) -->
-                            <div class="mt-6 space-y-4">
-                                <div class="relative flex items-center justify-center">
-                                    <div class="border-t border-slate-200 w-full"></div>
-                                    <span class="bg-white px-3 text-xs text-slate-400 font-semibold absolute">atau</span>
-                                </div>
-
-                                <div class="space-y-2.5">
-                                    <button type="button" onclick="showMaintenanceToast(event)" class="w-full bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs py-3 px-4 rounded-2xl flex items-center justify-center gap-2.5 shadow-sm transition">
-                                        <svg class="w-4 h-4 text-slate-900" viewBox="0 0 24 24" fill="currentColor"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 4.32c.62-.76 1.04-1.81.93-2.86-.9.04-1.99.6-2.63 1.36-.57.66-1.07 1.73-.93 2.76 1.01.08 2.01-.5 2.63-1.26z"/></svg>
-                                        <span>Lanjut dengan Apple</span>
-                                    </button>
-
-                                    <button type="button" onclick="showMaintenanceToast(event)" class="w-full bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs py-3 px-4 rounded-2xl flex items-center justify-center gap-2.5 shadow-sm transition">
-                                        <svg class="w-4 h-4" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
-                                        <span>Lanjut dengan Google</span>
-                                    </button>
-                                </div>
-                            </div>
                         </div>
                     @endif
 

@@ -487,7 +487,7 @@
                                         >
                                         <span class="absolute inset-y-0 right-0 flex items-center pr-3.5 text-xs font-bold text-rose-500">%</span>
                                     </div>
-                                    <p class="text-[10px] text-slate-400">Otomatis ditambah ke harga HPP merchant di aplikasi customer.</p>
+                                    <p class="text-[10px] text-slate-400">Potongan komisi/markup dari harga jual merchant (untung bersih merchant = harga jual dikurangi persenan ini).</p>
                                 </div>
 
                                 <!-- Batas Waktu Pembayaran (Menit) -->
@@ -526,6 +526,63 @@
                                         >
                                     </div>
                                     <p class="text-[10px] text-slate-400">Batas minimal isi saldo customer.</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- SECTION: Batas Waktu & Timeout Otomatis Pesanan -->
+                        <div class="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-2xs space-y-4">
+                            <div class="border-b border-slate-100 pb-3 flex items-center justify-between">
+                                <div>
+                                    <h3 class="font-bold text-xs sm:text-sm text-slate-900 tracking-tight flex items-center gap-2">
+                                        <span>⏱️ Batas Waktu & Timeout Otomatis Pesanan</span>
+                                        <span class="text-[9px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">Dinamis</span>
+                                    </h3>
+                                    <p class="text-[11px] text-slate-500 mt-0.5">Atur durasi auto-cancel agar pesanan tidak menggantung dan dana customer langsung dikembalikan</p>
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <!-- Batas Waktu Persiapan Belanja Jastiper (Status Diproses) -->
+                                <div class="space-y-1.5 bg-rose-50/50 p-4 rounded-xl border border-rose-200/80">
+                                    <label class="block text-xs font-bold text-slate-900 flex items-center justify-between">
+                                        <span>Batas Waktu Belanja (Status Diproses)</span>
+                                        <span class="text-[9px] font-black uppercase text-rose-700 bg-rose-100 px-2 py-0.5 rounded-md">Auto-Cancel & Refund</span>
+                                    </label>
+                                    <div class="relative rounded-xl border border-rose-300 bg-white focus-within:border-rose-600 focus-within:ring-1 focus-within:ring-rose-600 transition">
+                                        <input 
+                                            type="number" 
+                                            name="order_processing_timeout_minutes" 
+                                            value="{{ old('order_processing_timeout_minutes', $tariffs['order_processing_timeout_minutes'] ?? 60) }}" 
+                                            class="w-full bg-transparent py-2.5 pl-3.5 pr-14 text-xs font-black text-rose-700 focus:outline-none"
+                                            required min="5" step="5"
+                                        >
+                                        <span class="absolute inset-y-0 right-0 flex items-center pr-3 text-[11px] font-bold text-rose-500">Menit</span>
+                                    </div>
+                                    <p class="text-[10px] text-slate-500 leading-relaxed mt-1">
+                                        Jika jastiper tidak kunjung mengupdate status ambil barang dalam kurun waktu ini (atau jastiper terdeteksi offline), sistem otomatis membatalkan pesanan dan <strong>mengembalikan 100% dana ke Saldo Dompet customer</strong>. Default: 60 menit (1 jam).
+                                    </p>
+                                </div>
+
+                                <!-- Batas Waktu Pencarian Jastiper (Status Menunggu Tawaran) -->
+                                <div class="space-y-1.5 bg-slate-50 p-4 rounded-xl border border-slate-200/80">
+                                    <label class="block text-xs font-bold text-slate-900 flex items-center justify-between">
+                                        <span>Batas Waktu Cari Jastiper (Broadcast)</span>
+                                        <span class="text-[9px] font-semibold text-slate-500">Mencari Mitra</span>
+                                    </label>
+                                    <div class="relative rounded-xl border border-slate-200 bg-white focus-within:border-slate-800 focus-within:ring-1 focus-within:ring-slate-800 transition">
+                                        <input 
+                                            type="number" 
+                                            name="order_search_timeout_minutes" 
+                                            value="{{ old('order_search_timeout_minutes', $tariffs['order_search_timeout_minutes'] ?? 60) }}" 
+                                            class="w-full bg-transparent py-2.5 pl-3.5 pr-14 text-xs font-semibold text-slate-800 focus:outline-none"
+                                            required min="5" step="5"
+                                        >
+                                        <span class="absolute inset-y-0 right-0 flex items-center pr-3 text-[11px] font-semibold text-slate-400">Menit</span>
+                                    </div>
+                                    <p class="text-[10px] text-slate-400 leading-relaxed mt-1">
+                                        Maksimal durasi pencarian jastiper sebelum otomatis dibatalkan sistem jika belum ada tawaran yang disepakati (deal). Default: 60 menit (1 jam).
+                                    </p>
                                 </div>
                             </div>
                         </div>

@@ -200,15 +200,6 @@
                         <span class="w-1.5 h-1.5 bg-slate-400 rounded-full"></span>
                     @endif
                 </a>
-
-                <!-- Kelola Wilayah -->
-                <button type="button" onclick="if(typeof showMaintenanceToast === 'function') { showMaintenanceToast(event); } else { alert('Fitur Kelola Wilayah sedang dalam pemeliharaan.'); }" 
-                        class="w-full flex items-center justify-between px-3 py-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-850 font-medium text-xs transition text-left cursor-pointer">
-                    <div class="flex items-center gap-3">
-                        <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
-                        <span>Kelola Wilayah</span>
-                    </div>
-                </button>
             </div>
 
             <!-- SEGMEN 4: PENGATURAN SISTEM -->

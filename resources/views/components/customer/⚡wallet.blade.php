@@ -77,9 +77,14 @@
                                             $mTop = \App\Models\Topup::where('wallet_id', $trx->wallet_id)->where('amount', $trx->amount)->where('status', 'berhasil')->latest()->first();
                                         @endphp
                                         @if($mTop)
-                                            <a href="{{ route('customer.wallet.topup.invoice', $mTop->id) }}" target="_blank" class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded-lg border border-emerald-200 transition" title="Cetak Bukti Top-Up">
-                                                <span>📄</span> Bukti
-                                            </a>
+                                            <div class="inline-flex items-center gap-1">
+                                                <a href="{{ route('customer.wallet.topup.invoice', ['id' => $mTop->id, 'format' => 'faktur']) }}" target="_blank" class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 px-2 py-1 rounded-lg border border-emerald-200 transition" title="Cetak Faktur Formal (A4 / PDF)">
+                                                    <span>📄</span> Faktur
+                                                </a>
+                                                <a href="{{ route('customer.wallet.topup.invoice', ['id' => $mTop->id, 'format' => 'struk']) }}" target="_blank" class="inline-flex items-center gap-1 text-[11px] font-bold text-slate-800 hover:text-black bg-slate-100 hover:bg-slate-200 px-2 py-1 rounded-lg border border-slate-300 transition" title="Cetak Struk Kasir (POS Thermal)">
+                                                    <span>🧾</span> Struk
+                                                </a>
+                                            </div>
                                         @else
                                             <span class="text-slate-300 text-xs">-</span>
                                         @endif

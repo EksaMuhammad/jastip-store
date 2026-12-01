@@ -52,4 +52,15 @@ return [
         'is_production' => env('MIDTRANS_IS_PRODUCTION', false),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Google reCAPTCHA
+    |--------------------------------------------------------------------------
+    */
+    'recaptcha' => [
+        'enabled'  => env('RECAPTCHA_ENABLED', false),
+        'site_key' => env('RECAPTCHA_SITE_KEY'),
+        'secret'   => env('RECAPTCHA_SECRET_KEY'),
+    ],
+
 ];

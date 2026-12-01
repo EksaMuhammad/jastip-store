@@ -48,7 +48,20 @@ class Wilayah extends Model
             'Nasional / Seluruh Indonesia' => ['lat' => -6.2088, 'lng' => 106.8456],
         ];
 
-        return $byName[$this->name] ?? self::$knownCenters[$this->id] ?? ['lat' => -7.9839, 'lng' => 112.6214];
+        if (isset($byName[$this->name])) {
+            return $byName[$this->name];
+        }
+
+        if (isset(self::$knownCenters[$this->id])) {
+            return self::$knownCenters[$this->id];
+        }
+
+        $cityInfo = \App\Services\IndonesiaLocationService::getCityInfo($this->name);
+        if ($cityInfo && isset($cityInfo['lat'], $cityInfo['lng'])) {
+            return ['lat' => (float) $cityInfo['lat'], 'lng' => (float) $cityInfo['lng']];
+        }
+
+        return ['lat' => -7.9839, 'lng' => 112.6214];
     }
 
     /**
@@ -102,7 +115,47 @@ class Wilayah extends Model
             return $jatim ?: $closest;
         }
 
+        if ($maxKm === null && $minDistance > 35.0) {
+            $detected = \App\Services\IndonesiaLocationService::detectLocationFromCoordinates($lat, $lng);
+            if ($detected && !empty($detected['city'])) {
+                return self::resolveForLocation($lat, $lng, $detected['city']);
+            }
+        }
+
         return $closest;
+    }
+
+    /**
+     * Cocokkan atau buat Wilayah untuk kota/koordinat di seluruh Indonesia.
+     */
+    public static function resolveForLocation(float $lat, float $lng, ?string $preferredCity = null): ?self
+    {
+        $city = $preferredCity ? \App\Services\IndonesiaLocationService::normalizeCityName($preferredCity) : null;
+
+        if (!$city) {
+            $detected = \App\Services\IndonesiaLocationService::detectLocationFromCoordinates($lat, $lng);
+            $city = $detected['city'] ?? null;
+        }
+
+        if ($city && !in_array(strtolower($city), ['indonesia', 'jawa timur'], true)) {
+            $activeWilayahs = self::where('is_active', true)->get();
+            $targetLower = strtolower($city);
+
+            foreach ($activeWilayahs as $w) {
+                $wLower = strtolower(trim($w->name));
+                $wClean = strtolower(trim(str_ireplace(' Kota', '', $w->name)));
+                if ($wLower === $targetLower || $wClean === $targetLower) {
+                    return $w;
+                }
+            }
+
+            return self::firstOrCreate(
+                ['name' => $city],
+                ['default_radius_km' => 10.0, 'is_active' => true]
+            );
+        }
+
+        return self::findNearest($lat, $lng);
     }
 
     public function jastipers()

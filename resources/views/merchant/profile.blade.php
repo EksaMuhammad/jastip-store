@@ -84,6 +84,22 @@
                     Alamat Lengkap Toko <span class="text-rose-500">*</span>
                 </label>
                 <textarea name="address" rows="2" required class="w-full border border-slate-200 bg-slate-50 focus:bg-white rounded-2xl p-4 text-xs font-semibold focus:ring-2 focus:ring-slate-900 focus:outline-none">{{ old('address', $merchant->address) }}</textarea>
+                <p class="text-[10px] text-slate-400">Cantumkan nama kota/kabupaten agar jarak toko terdeteksi akurat di seluruh Indonesia.</p>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div class="space-y-1.5">
+                    <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                        Latitude (Opsional)
+                    </label>
+                    <input type="text" name="latitude" value="{{ old('latitude', $merchant->latitude) }}" placeholder="Kosongkan untuk deteksi otomatis" class="w-full border border-slate-200 bg-slate-50 focus:bg-white rounded-2xl px-4 py-3 text-xs font-semibold focus:ring-2 focus:ring-slate-900 focus:outline-none">
+                </div>
+                <div class="space-y-1.5">
+                    <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                        Longitude (Opsional)
+                    </label>
+                    <input type="text" name="longitude" value="{{ old('longitude', $merchant->longitude) }}" placeholder="Kosongkan untuk deteksi otomatis" class="w-full border border-slate-200 bg-slate-50 focus:bg-white rounded-2xl px-4 py-3 text-xs font-semibold focus:ring-2 focus:ring-slate-900 focus:outline-none">
+                </div>
             </div>
 
             <div class="space-y-1.5">

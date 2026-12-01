@@ -253,7 +253,7 @@ class InsuranceProtectionFundTest extends TestCase
         // Buka Admin Dashboard
         $dashboardResponse = $this->get(route('admin.dashboard'));
         $dashboardResponse->assertOk();
-        $dashboardResponse->assertSee('Pool Dana Asuransi Barang (Talangan Platform)');
+        $dashboardResponse->assertSee('Customer Aktif Saat Ini');
     }
 
     public function test_cart_checkout_with_insurance_checkbox_creates_order_and_records_premium()

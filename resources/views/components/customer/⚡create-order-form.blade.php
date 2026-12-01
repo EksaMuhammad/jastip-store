@@ -59,6 +59,8 @@ new class extends Component
     // Direct booking states
     public ?int $jastiper_id = null;
     public ?string $direct_jastiper_name = null;
+    public bool $direct_from_checkin = false;
+    public ?string $direct_jastiper_offline_notice = null;
 
     // Customer saved addresses
     public array $saved_addresses = [];
@@ -112,6 +114,10 @@ new class extends Component
             $rules['stops.*.address'] = ['required', 'string', 'min:3'];
         }
 
+        if (in_array($this->category, ['beli-antar', 'toko-kirim'])) {
+            $rules['estimated_item_price'] = ['required', 'numeric', 'min:100'];
+        }
+
         return $rules;
     }
 
@@ -120,6 +126,8 @@ new class extends Component
         return [
             'description.required' => 'Deskripsi pesanan wajib diisi.',
             'description.min' => 'Deskripsi minimal berisi 5 karakter.',
+            'estimated_item_price.required' => 'Perkiraan total harga barang wajib diisi.',
+            'estimated_item_price.min' => 'Perkiraan harga barang minimal Rp 100 karena pesanan dibayar penuh di awal.',
             'origin_address.required' => 'Alamat asal/toko wajib diisi.',
             'stops.*.address.required' => 'Semua titik alamat pemberhentian multi-stop wajib diisi.',
             'destination_address.required' => 'Alamat tujuan pengantaran wajib diisi.',
@@ -180,15 +188,24 @@ new class extends Component
         $jastiperId = request()->query('jastiper_id');
         if ($jastiperId) {
             $jastiper = \App\Models\Jastiper::find($jastiperId);
-            if ($jastiper) {
+            $loc = request()->query('location');
+            $fromCheckin = !empty($loc);
+
+            // Pre-fill lokasi belanja jika dirujuk dari check-in
+            if ($loc) {
+                $this->origin_address = urldecode($loc);
+            }
+
+            if ($this->isTargetJastiperStillAvailable($jastiper, $fromCheckin)) {
                 $this->jastiper_id = $jastiper->id;
                 $this->direct_jastiper_name = $jastiper->name;
-
-                // Pre-fill lokasi belanja jika dirujuk dari check-in
-                $loc = request()->query('location');
-                if ($loc) {
-                    $this->origin_address = urldecode($loc);
-                }
+                $this->direct_from_checkin = $fromCheckin;
+            } else {
+                $this->jastiper_id = null;
+                $this->direct_jastiper_name = null;
+                $this->direct_from_checkin = false;
+                $name = $jastiper?->name ?? 'Jastiper';
+                $this->direct_jastiper_offline_notice = "Jastiper {$name} saat ini sedang Offline atau sudah keluar dari lokasi check-in. Pesanan Anda otomatis dialihkan ke mode Jastiper Umum terdekat.";
             }
         }
 
@@ -224,6 +241,29 @@ new class extends Component
                     $this->cart_first_item_name = $firstWithDest->name;
                 }
             }
+        }
+
+        // 3. Fallback Alamat & Titik Pengantaran: Alamat Tersimpan Pertama Customer / Session GPS / Default Sidoarjo
+        if (empty($this->destination_address)) {
+            if (!empty($this->saved_addresses) && is_array($this->saved_addresses)) {
+                $primarySaved = $this->saved_addresses[0];
+                $this->selectSavedAddress($primarySaved['id'] ?? '');
+            } elseif (session('customer_lat') && session('customer_lng')) {
+                $this->destination_lat = (float) session('customer_lat');
+                $this->destination_lng = (float) session('customer_lng');
+                $this->destination_address = session('customer_location') ?: 'Sidoarjo, Jawa Timur';
+            } else {
+                // Default Pusat Operasional Utama Sidoarjo
+                $this->destination_lat = -7.4478;
+                $this->destination_lng = 112.7183;
+                $this->destination_address = 'Sidoarjo, Jawa Timur';
+            }
+        }
+
+        // Pastikan titik asal (origin) berada di area sekitar tujuan agar rute awal masuk akal (tidak loncat ke kota lain)
+        if (is_null($this->origin_lat) || is_null($this->origin_lng)) {
+            $this->origin_lat = $this->destination_lat ? ($this->destination_lat + 0.008) : -7.4400;
+            $this->origin_lng = $this->destination_lng ? ($this->destination_lng + 0.008) : 112.7100;
         }
 
         // Calculate initial fare
@@ -302,6 +342,47 @@ new class extends Component
     }
 
     /**
+     * Cek apakah jastiper tujuan Direct Booking masih online & (jika dari check-in) masih aktif check-in.
+     */
+    protected function isTargetJastiperStillAvailable(?\App\Models\Jastiper $jastiper, bool $requireCheckin = false): bool
+    {
+        if (!$jastiper) {
+            return false;
+        }
+
+        if ($jastiper->work_status === \App\Models\Jastiper::STATUS_OFFLINE || !$jastiper->is_available) {
+            return false;
+        }
+
+        if ($requireCheckin && empty($jastiper->checkin_location)) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Polling real-time dari Livewire (tiap 5 detik saat Mode Booking Langsung aktif).
+     * Jika jastiper mendadak offline atau selesai check-in di tengah customer mengisi form,
+     * mode direct booking langsung otomatis dilepas tanpa menghapus isian form customer.
+     */
+    public function checkTargetJastiperStatus(): void
+    {
+        if (!$this->jastiper_id) {
+            return;
+        }
+
+        $jastiper = \App\Models\Jastiper::find($this->jastiper_id);
+        if (!$this->isTargetJastiperStillAvailable($jastiper, $this->direct_from_checkin)) {
+            $oldName = $this->direct_jastiper_name ?: ($jastiper?->name ?? 'Jastiper');
+            $this->jastiper_id = null;
+            $this->direct_jastiper_name = null;
+            $this->direct_from_checkin = false;
+            $this->direct_jastiper_offline_notice = "Jastiper {$oldName} baru saja Offline / keluar dari lokasi check-in. Mode Booking Langsung otomatis dinonaktifkan — isian Anda tetap tersimpan dan siap dikirim ke Jastiper aktif terdekat (Umum).";
+        }
+    }
+
+    /**
      * Hitung tarif estimasi jastip secara real-time berdasarkan pengaturan dinamis Admin
      */
     public function calculateFare()
@@ -353,6 +434,17 @@ new class extends Component
 
             // Jika ini adalah Direct Booking khusus ke satu Jastiper tertentu (dari halaman booking)
             if ($this->jastiper_id) {
+                $targetJastiperCheck = \App\Models\Jastiper::find($this->jastiper_id);
+                if (!$this->isTargetJastiperStillAvailable($targetJastiperCheck, $this->direct_from_checkin)) {
+                    $oldName = $this->direct_jastiper_name ?: ($targetJastiperCheck?->name ?? 'Jastiper');
+                    $this->jastiper_id = null;
+                    $this->direct_jastiper_name = null;
+                    $this->direct_from_checkin = false;
+                    $this->direct_jastiper_offline_notice = "Jastiper {$oldName} baru saja Offline sebelum pesanan dikirim. Mode Booking Langsung otomatis dilepas — klik kirim sekali lagi untuk melanjutkan ke Jastiper aktif terdekat (Umum).";
+                    $this->error_message = "Jastiper {$oldName} baru saja Offline. Mode booking langsung dilepas, silakan klik tombol kirim sekali lagi untuk mengirim ke Jastiper Umum.";
+                    return;
+                }
+
                 $destStr = strtolower(($this->destination_address ?? '') . ' ' . ($originText ?? ''));
                 $targetWilayah = null;
                 if (str_contains($destStr, 'surabaya')) {
@@ -387,6 +479,9 @@ new class extends Component
                     'recipient_name' => $this->recipient_name,
                     'recipient_phone' => $this->recipient_phone,
                     'estimated_fare' => $this->estimated_fare,
+                    'downpayment_amount' => in_array($this->category, ['beli-antar', 'toko-kirim'])
+                        ? round((float) $this->estimated_item_price + (float) $this->estimated_fare, 2)
+                        : (float) $this->estimated_fare,
                     'status' => 'menunggu_tawaran',
                     'courier_agency' => $this->category === 'kirim-pihak-ketiga' ? $this->courier_agency : null,
                     'multi_stops' => $multiStopsPayload,
@@ -398,6 +493,13 @@ new class extends Component
                         $targetJastiper->phone_number,
                         "Halo {$targetJastiper->name}, ada pesanan Direct Booking baru (#{$order->id}) dari {$customer->name}!"
                     );
+                }
+
+                // Web Push Notification ke HP Jastiper yang di-booking
+                try {
+                    app(\App\Services\WebPushService::class)->notifyDirectBookingReceived($order);
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::warning('[WebPush] Error notifyDirectBookingReceived: ' . $e->getMessage());
                 }
 
                 session()->flash('success', "Pesanan berhasil dibuat khusus untuk Jastiper {$this->direct_jastiper_name}! Menunggu konfirmasi.");
@@ -442,8 +544,8 @@ new class extends Component
 
                     $matchedMerchant = \App\Models\Merchant::where('name', $rawStoreName)->first();
                     if (!$matchedMerchant) {
-                        $defaultLat = str_contains(strtolower($storeAddr), 'surabaya') ? -7.2575 : -7.9839;
-                        $defaultLng = str_contains(strtolower($storeAddr), 'surabaya') ? 112.7521 : 112.6214;
+                        $defaultLat = $this->origin_lat ?: ($this->destination_lat ?: -7.4478);
+                        $defaultLng = $this->origin_lng ?: ($this->destination_lng ?: 112.7183);
                         $matchedMerchant = \App\Models\Merchant::create([
                             'name' => $rawStoreName,
                             'address' => $storeAddr,
@@ -472,8 +574,26 @@ new class extends Component
                     }
 
                     $matchedProduct = \App\Models\Product::where('merchant_id', $matchedMerchant->id)
-                        ->where('name', $rawProductName)
+                        ->where(function($q) use ($rawProductName) {
+                            $q->where('name', $rawProductName)
+                              ->orWhereRaw('LOWER(TRIM(name)) = ?', [strtolower($rawProductName)]);
+                        })
                         ->first();
+
+                    // Fuzzy matching untuk mendeteksi typo minor nama produk pada warung/toko yang sama
+                    if (!$matchedProduct) {
+                        $existingProducts = \App\Models\Product::where('merchant_id', $matchedMerchant->id)->get();
+                        $normNew = strtolower($rawProductName);
+                        foreach ($existingProducts as $ep) {
+                            $normEp = strtolower(trim($ep->name));
+                            $sim = 0;
+                            similar_text($normEp, $normNew, $sim);
+                            if ($sim >= 85 || (strlen($normNew) >= 5 && levenshtein($normEp, $normNew) <= 2)) {
+                                $matchedProduct = $ep;
+                                break;
+                            }
+                        }
+                    }
 
                     if (!$matchedProduct) {
                         $matchedProduct = \App\Models\Product::create([
@@ -487,11 +607,16 @@ new class extends Component
                             'is_available' => true,
                             'is_auto_markup' => false,
                         ]);
-                    } elseif ($productPrice > 0 && ($matchedProduct->estimated_price <= 0 || !$matchedProduct->hpp_price)) {
-                        $matchedProduct->update([
-                            'hpp_price' => $productPrice,
-                            'estimated_price' => $productPrice,
-                        ]);
+                    } else {
+                        if ($productPrice > 0 && ($matchedProduct->estimated_price <= 0 || !$matchedProduct->hpp_price)) {
+                            $matchedProduct->update([
+                                'hpp_price' => $productPrice,
+                                'estimated_price' => $productPrice,
+                            ]);
+                        }
+                        if (!empty($photoPath) && empty($matchedProduct->image)) {
+                            $matchedProduct->update(['image' => $photoPath]);
+                        }
                     }
 
                     if ($matchedProduct) {
@@ -562,115 +687,120 @@ new class extends Component
         </div>
     @endif
 
-    <!-- Direct Request Info Banner -->
+    <!-- Direct Request Info Banner (pantau status jastiper real-time tiap 5 detik tanpa refresh) -->
     @if ($jastiper_id)
-        <div class="bg-rose-50 border border-rose-100 p-4 rounded-2xl flex items-center justify-between text-xs shadow-sm mb-6">
-            <div class="flex items-center gap-3">
+        <div wire:poll.5s="checkTargetJastiperStatus" class="bg-rose-50 border border-rose-100 p-4 rounded-2xl flex items-center justify-between gap-3 text-xs shadow-sm mb-6">
+            <div class="flex items-center gap-3 min-w-0">
                 <div class="p-1.5 bg-rose-100 text-rose-600 rounded-xl shrink-0">
                     <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
                     </svg>
                 </div>
-                <div>
-                    <span class="text-[8px] text-rose-500 uppercase tracking-widest font-black block">Mode Booking Langsung</span>
-                    <p class="text-slate-800 font-bold mt-0.5">Mengirim pesanan langsung ke: <span class="text-rose-600 font-black">{{ $direct_jastiper_name }}</span></p>
+                <div class="min-w-0">
+                    <span class="text-[8px] text-rose-500 uppercase tracking-widest font-black flex items-center gap-1.5">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                        <span>Mode Booking Langsung (Aktif)</span>
+                    </span>
+                    <p class="text-slate-800 font-bold mt-0.5 truncate">Mengirim pesanan langsung ke: <span class="text-rose-600 font-black">{{ $direct_jastiper_name }}</span></p>
                 </div>
             </div>
-            <button type="button" wire:click="$set('jastiper_id', null)" class="text-[10px] text-slate-400 hover:text-slate-600 font-bold uppercase tracking-wider focus:outline-none flex items-center gap-1.5">
+            <button type="button" wire:click="$set('jastiper_id', null)" class="text-[10px] text-slate-400 hover:text-slate-600 font-bold uppercase tracking-wider focus:outline-none flex items-center gap-1.5 shrink-0">
                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
                 <span>Batal & Kirim ke Umum</span>
+            </button>
+        </div>
+    @elseif ($direct_jastiper_offline_notice)
+        <div class="bg-amber-50 border border-amber-200 p-4 rounded-2xl flex items-start justify-between gap-3 text-xs shadow-sm mb-6">
+            <div class="flex items-start gap-2.5 min-w-0">
+                <div class="p-1.5 bg-amber-100 text-amber-700 rounded-xl shrink-0 mt-0.5">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+                    </svg>
+                </div>
+                <div class="min-w-0">
+                    <span class="text-[9px] text-amber-800 uppercase tracking-wider font-black block">Booking Langsung Dialihkan Otomatis</span>
+                    <p class="text-[11px] text-amber-900/90 font-medium leading-relaxed mt-0.5">{{ $direct_jastiper_offline_notice }}</p>
+                </div>
+            </div>
+            <button type="button" wire:click="$set('direct_jastiper_offline_notice', null)" class="text-amber-500 hover:text-amber-700 p-1 shrink-0" title="Tutup">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
             </button>
         </div>
     @endif
 
     <form wire:submit.prevent="submitOrder" class="space-y-6">
         
-        <!-- 1. PILIH KATEGORI (4 Layanan Utama JastipKuy) -->
-        <div class="space-y-3">
-            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider">Pilih Layanan Jastip</label>
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                
-                <!-- Beli-Antar -->
-                <button 
-                    type="button" 
-                    wire:click="$set('category', 'beli-antar')"
-                    class="group p-3 sm:p-3.5 rounded-2xl border text-left transition duration-150 flex flex-col justify-between h-28 sm:h-32 focus:outline-none relative overflow-hidden"
-                    style="{{ $category === 'beli-antar' ? 'border-color: #e11d48; background-color: #fff1f2; box-shadow: 0 4px 6px -1px rgba(225, 29, 72, 0.08);' : 'border-color: #e2e8f0; background-color: white;' }}"
-                >
-                    <div class="flex items-center justify-start">
-                        <img src="{{ asset('images/services/beli-antar.png') }}" alt="Beli-Antar" class="w-12 h-10 sm:w-14 sm:h-12 object-contain group-hover:scale-105 transition-transform drop-shadow-xs">
-                    </div>
-                    <div>
-                        <h5 class="text-xs font-bold text-slate-800">Beli-Antar</h5>
-                        <span class="text-[9px] text-slate-400 block mt-0.5 leading-tight">Jastip Kuliner / Makanan</span>
-                    </div>
-                </button>
+        @php
+            $serviceHeaderMap = [
+                'beli-antar' => [
+                    'title' => 'Form Beli-Antar',
+                    'desc' => 'Titip beli makanan, minuman, atau pesanan kuliner di luar daftar resto.',
+                    'badge' => 'Beli-Antar',
+                ],
+                'toko-kirim' => [
+                    'title' => 'Form Belanja Retail',
+                    'desc' => 'Titip beli barang kebutuhan harian di minimarket, toko, atau pasar di luar daftar produk.',
+                    'badge' => 'Belanja Retail',
+                ],
+                'ambil-antar' => [
+                    'title' => 'Form Ambil & Antar',
+                    'desc' => 'Layanan jemput dan antar barang, paket, atau dokumen ke alamat tujuan.',
+                    'badge' => 'Ambil & Antar',
+                ],
+                'kirim-pihak-ketiga' => [
+                    'title' => 'Form Pihak Ketiga',
+                    'desc' => 'Titip kirim atau serah terima barang melalui ekspedisi / agen pengiriman.',
+                    'badge' => 'Pihak Ketiga',
+                ],
+            ];
+            $activeServiceHeader = $serviceHeaderMap[$category] ?? $serviceHeaderMap['beli-antar'];
+        @endphp
 
-                <!-- Ambil & Antar -->
-                <button 
-                    type="button" 
-                    wire:click="$set('category', 'ambil-antar')"
-                    class="group p-3 sm:p-3.5 rounded-2xl border text-left transition duration-150 flex flex-col justify-between h-28 sm:h-32 focus:outline-none relative overflow-hidden"
-                    style="{{ $category === 'ambil-antar' ? 'border-color: #e11d48; background-color: #fff1f2; box-shadow: 0 4px 6px -1px rgba(225, 29, 72, 0.08);' : 'border-color: #e2e8f0; background-color: white;' }}"
-                >
-                    <div class="flex items-center justify-start">
-                        <img src="{{ asset('images/services/ambil-antar.png') }}" alt="Ambil & Antar" class="w-12 h-10 sm:w-14 sm:h-12 object-contain group-hover:scale-105 transition-transform drop-shadow-xs">
-                    </div>
-                    <div>
-                        <h5 class="text-xs font-bold text-slate-800">Ambil & Antar</h5>
-                        <span class="text-[9px] text-slate-400 block mt-0.5 leading-tight">Barang & Dokumen / COD</span>
-                    </div>
-                </button>
-
-                <!-- Belanja Retail (Minimarket / Pasar) -->
-                <button 
-                    type="button" 
-                    wire:click="$set('category', 'toko-kirim')"
-                    class="group p-3 sm:p-3.5 rounded-2xl border text-left transition duration-150 flex flex-col justify-between h-28 sm:h-32 focus:outline-none relative overflow-hidden"
-                    style="{{ $category === 'toko-kirim' ? 'border-color: #e11d48; background-color: #fff1f2; box-shadow: 0 4px 6px -1px rgba(225, 29, 72, 0.08);' : 'border-color: #e2e8f0; background-color: white;' }}"
-                >
-                    <div class="flex items-center justify-start">
-                        <img src="{{ asset('images/services/toko-kirim.png') }}" alt="Belanja Retail" class="w-12 h-10 sm:w-14 sm:h-12 object-contain group-hover:scale-105 transition-transform drop-shadow-xs">
-                    </div>
-                    <div>
-                        <h5 class="text-xs font-bold text-slate-800">Belanja Retail</h5>
-                        <span class="text-[9px] text-slate-400 block mt-0.5 leading-tight">Belanja Minimarket / Pasar</span>
-                    </div>
-                </button>
-
-                <!-- Pihak Ketiga -->
-                <button 
-                    type="button" 
-                    wire:click="$set('category', 'kirim-pihak-ketiga')"
-                    class="group p-3 sm:p-3.5 rounded-2xl border text-left transition duration-150 flex flex-col justify-between h-28 sm:h-32 focus:outline-none relative overflow-hidden"
-                    style="{{ $category === 'kirim-pihak-ketiga' ? 'border-color: #e11d48; background-color: #fff1f2; box-shadow: 0 4px 6px -1px rgba(225, 29, 72, 0.08);' : 'border-color: #e2e8f0; background-color: white;' }}"
-                >
-                    <div class="flex items-center justify-start">
-                        <img src="{{ asset('images/services/kirim-pihak-ketiga.png') }}" alt="Pihak Ketiga" class="w-12 h-10 sm:w-14 sm:h-12 object-contain group-hover:scale-105 transition-transform drop-shadow-xs">
-                    </div>
-                    <div>
-                        <h5 class="text-xs font-bold text-slate-800">Pihak Ketiga</h5>
-                        <span class="text-[9px] text-slate-400 block mt-0.5 leading-tight">Ekspedisi / Agen Kirim</span>
-                    </div>
-                </button>
-
+        <!-- Header Layanan Aktif (tanpa pemilih kategori / logo) -->
+        <div class="pb-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <h3 class="text-base font-extrabold text-slate-900 tracking-tight">{{ $activeServiceHeader['title'] }}</h3>
+                <p class="text-xs text-slate-500 mt-0.5">{{ $activeServiceHeader['desc'] }}</p>
             </div>
+            <span class="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-full">
+                {{ $activeServiceHeader['badge'] }}
+            </span>
         </div>
 
         <!-- 2. DETAIL PESANAN & UPLOADER -->
         <div class="grid grid-cols-1 md:grid-cols-12 gap-6">
             
             <div class="md:col-span-8 space-y-4">
-                <!-- Deskripsi -->
-                <div class="space-y-1.5">
-                    <label for="description" class="block text-xs font-bold text-slate-700 uppercase tracking-wider">Detail Belanjaan / Deskripsi Barang</label>
-                    <textarea 
-                        id="description" 
-                        wire:model.live="description"
-                        rows="3"
-                        placeholder="Contoh: Titip Nasi Goreng Gila 1 porsi pedas sedang, es teh manis 1..."
-                        class="w-full bg-[#F3F4F6] border border-slate-200 text-slate-750 px-4 py-3 rounded-2xl outline-none focus:bg-white focus:border-rose-500 transition duration-150 text-xs"
-                    ></textarea>
+                <!-- Deskripsi & Live Autocomplete Menu -->
+                <div class="space-y-1.5 relative" id="description-wrapper">
+                    <div class="flex items-center justify-between">
+                        <label for="description" class="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                            Detail Belanjaan / Deskripsi Barang
+                        </label>
+                        <span class="text-[10px] text-slate-400 font-medium hidden sm:inline">💡 Ketik nama barang untuk rekomendasi menu</span>
+                    </div>
+                    <div class="relative">
+                        <textarea 
+                            id="description" 
+                            wire:model.live="description"
+                            rows="3"
+                            placeholder="Contoh: Titip Nasi Goreng Gila 1 porsi pedas sedang, es teh manis 1..."
+                            autocomplete="off"
+                            oninput="handleProductSearch(this.value)"
+                            onfocus="handleProductSearch(this.value)"
+                            class="w-full bg-[#F3F4F6] border border-slate-200 text-slate-750 px-4 py-3 rounded-2xl outline-none focus:bg-white focus:border-rose-500 transition duration-150 text-xs pr-10"
+                        ></textarea>
+                        <div id="product-search-spinner" class="hidden absolute right-3.5 top-3.5 pointer-events-none">
+                            <svg class="animate-spin h-3.5 w-3.5 text-rose-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg>
+                        </div>
+                    </div>
+
+                    <!-- Live Autocomplete Suggestions Dropdown -->
+                    <div wire:ignore id="dropdown-description" class="hidden absolute left-0 right-0 top-full mt-1.5 z-50 bg-white rounded-2xl shadow-2xl border border-slate-200 max-h-72 overflow-y-auto divide-y divide-slate-100"></div>
+
+                    <!-- Quick Menu Pills dari Toko yang Dipilih -->
+                    <div wire:ignore id="quick-store-menus" class="hidden pt-1 flex flex-wrap gap-1.5 items-center"></div>
+
                     @error('description') <span class="text-rose-600 text-[10px] font-semibold block mt-1">{{ $message }}</span> @enderror
                 </div>
 
@@ -696,7 +826,7 @@ new class extends Component
                              }
                          }">
                         <label for="estimated_item_price_input" class="block text-xs font-bold text-amber-900 uppercase tracking-wider">
-                            Perkiraan Total Harga Barang Belanjaan (Rp, Opsional)
+                            Perkiraan Total Harga Barang Belanjaan (Rp) <span class="text-rose-600">*</span>
                         </label>
                         <div class="relative">
                             <span class="absolute left-3.5 top-2.5 text-xs font-bold text-amber-700">Rp</span>
@@ -706,14 +836,15 @@ new class extends Component
                                 id="estimated_item_price_input" 
                                 x-model="displayVal"
                                 @input="onInput($event)"
-                                placeholder="35.000 (tulis kisaran total harga barang jika sudah tahu)"
+                                placeholder="35.000 (wajib isi perkiraan total harga barang)"
                                 class="w-full bg-white border border-amber-200 text-slate-800 pl-10 pr-4 py-2.5 rounded-xl outline-none focus:border-amber-500 transition duration-150 text-xs font-bold"
                             >
                             <span x-show="priceVal > 0" x-cloak class="text-[10px] font-bold text-amber-800 block mt-1">
                                 Estimasi Barang: Rp <span x-text="displayVal"></span>
                             </span>
                         </div>
-                        <p class="text-[10px] text-amber-700/80 mt-0.5">Estimasi ini akan dihitung pada subtotal belanjaan di keranjang Anda dan dapat disesuaikan bukti nota nanti.</p>
+                        @error('estimated_item_price') <span class="text-rose-600 text-[10px] font-semibold block mt-1">{{ $message }}</span> @enderror
+                        <p class="text-[10px] text-amber-700/80 mt-0.5">Wajib diisi karena seluruh pesanan dibayar penuh 100% di awal. Jika nota akhir toko berbeda, selisihnya akan disesuaikan dan dikonfirmasi Anda saat barang tiba.</p>
                     </div>
                 @endif
 
@@ -974,10 +1105,7 @@ new class extends Component
                             <div class="space-y-3">
                                 @if(in_array($category, ['beli-antar', 'toko-kirim']))
                                     <div class="space-y-1 relative" id="store-name-wrapper">
-                                        <div class="flex items-center justify-between">
-                                            <label for="store_name" class="block text-xs font-bold text-slate-700 uppercase tracking-wider">Nama Warung / Toko</label>
-                                            <span class="text-[9px] font-bold text-emerald-600 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">✨ Auto Masuk Data Toko Baru</span>
-                                        </div>
+                                        <label for="store_name" class="block text-xs font-bold text-slate-700 uppercase tracking-wider">Nama Warung / Toko</label>
                                         <div class="relative">
                                             <input 
                                                 type="text" 
@@ -1518,10 +1646,10 @@ new class extends Component
             return;
         }
 
-        // Tentukan initial center berdasarkan koordinat yang ada atau Jawa Timur
-        let initialLat = $wire.origin_lat || -7.3260; // Surabaya default jika kosong
-        let initialLng = $wire.origin_lng || 112.7808;
-        let initialZoom = ($wire.origin_lat) ? 13 : 11;
+        // Tentukan initial center berdasarkan koordinat pengantaran / asal / Sidoarjo default
+        let initialLat = $wire.destination_lat || $wire.origin_lat || -7.4478;
+        let initialLng = $wire.destination_lng || $wire.origin_lng || 112.7183;
+        let initialZoom = 13;
 
         map = L.map('leaflet-order-map', {
             zoomControl: true,
@@ -1564,8 +1692,8 @@ new class extends Component
         const isMultiStop = ($wire.category === 'multi-stop');
 
         // Destination Marker (selalu ada)
-        let destLat = $wire.destination_lat || ($wire.origin_lat ? $wire.origin_lat - 0.02 : -7.9829);
-        let destLng = $wire.destination_lng || ($wire.origin_lng ? $wire.origin_lng + 0.02 : 112.6308);
+        let destLat = $wire.destination_lat || ($wire.origin_lat ? $wire.origin_lat - 0.008 : -7.4478);
+        let destLng = $wire.destination_lng || ($wire.origin_lng ? $wire.origin_lng + 0.008 : 112.7183);
 
         markerDest = L.marker([destLat, destLng], {
             icon: blueIcon,
@@ -1594,8 +1722,8 @@ new class extends Component
                 stopMarkers.push(sm);
             });
         } else {
-            let origLat = $wire.origin_lat || -7.3260;
-            let origLng = $wire.origin_lng || 112.7808;
+            let origLat = $wire.origin_lat || ($wire.destination_lat ? $wire.destination_lat + 0.008 : -7.4400);
+            let origLng = $wire.origin_lng || ($wire.destination_lng ? $wire.destination_lng + 0.008 : 112.7100);
 
             markerOrigin = L.marker([origLat, origLng], {
                 icon: redIcon,
@@ -1744,15 +1872,31 @@ new class extends Component
             }
 
             const cleanQuery = query.trim();
-            // Pencarian langsung se-Indonesia dengan countrycodes=id
-            let url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(cleanQuery)}&format=json&limit=5&countrycodes=id`;
+            const mapCtx = (typeof window.getMapLocationContext === 'function')
+                ? window.getMapLocationContext()
+                : { cityName: 'Sidoarjo', viewbox: '112.50,-7.30,112.85,-7.60' };
+
+            let url = '';
+            if (targetType === 'origin') {
+                // Batasi pencarian origin strictly ke kota operasional di peta (viewbox & nama kota) agar tidak loncat ke Bali/Jakarta
+                url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(cleanQuery + ', ' + mapCtx.cityName + ', Jawa Timur')}&format=json&limit=5&countrycodes=id&viewbox=${mapCtx.viewbox}&bounded=1`;
+            } else {
+                url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(cleanQuery)}&format=json&limit=5&countrycodes=id`;
+            }
+
             let response = await fetch(url, { headers: { 'Accept-Language': 'id-ID,id;q=0.9' } });
             
             if (!response.ok) throw new Error('HTTP ' + response.status);
             let results = await response.json();
 
-            // Fallback: jika tidak ketemu dan tidak menyebut provinsi, coba query + Jawa Timur
-            if (!results || results.length === 0) {
+            // Fallback origin jika belum ada hasil dengan format pertama
+            if ((!results || results.length === 0) && targetType === 'origin') {
+                const fallbackUrl = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(cleanQuery + ' ' + mapCtx.cityName)}&format=json&limit=3&countrycodes=id&viewbox=${mapCtx.viewbox}&bounded=1`;
+                const fallbackRes = await fetch(fallbackUrl, { headers: { 'Accept-Language': 'id-ID,id;q=0.9' } });
+                if (fallbackRes.ok) {
+                    results = await fallbackRes.json();
+                }
+            } else if (!results || results.length === 0) {
                 if (!cleanQuery.toLowerCase().includes('jawa') && !cleanQuery.toLowerCase().includes('indonesia')) {
                     const fallbackUrl = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(cleanQuery + ' Jawa Timur')}&format=json&limit=3&countrycodes=id`;
                     const fallbackRes = await fetch(fallbackUrl, { headers: { 'Accept-Language': 'id-ID,id;q=0.9' } });
@@ -1763,7 +1907,7 @@ new class extends Component
             }
 
             if (!results || results.length === 0) {
-                alert(`Lokasi "${query}" tidak ditemukan di peta. Coba tambahkan nama kota/jalan (misal: "${query} Surabaya" atau "${query} Jawa Timur"), atau geser pin langsung pada peta.`);
+                alert(`Lokasi "${query}" tidak ditemukan di sekitar ${targetType === 'origin' ? mapCtx.cityName : 'peta'}. Coba kata kunci lain atau geser pin langsung pada peta.`);
                 return;
             }
 
@@ -1889,15 +2033,32 @@ new class extends Component
                 }
             },
             function (err) {
+                if (err && err.code !== err.PERMISSION_DENIED) {
+                    // Coba fallback dengan akurasi jaringan (Wi-Fi/seluler)
+                    navigator.geolocation.getCurrentPosition(
+                        arguments.callee.caller || function(p){},
+                        function(finalErr) {
+                            btns.forEach(b => {
+                                b.innerHTML = '📍 Pakai Lokasi Saya (GPS)';
+                                b.disabled = false;
+                            });
+                            if (!isAutomatic) {
+                                alert('Sinyal GPS lemah atau tidak aktif. Silakan pilih lokasi dari kotak pencarian di atas.');
+                            }
+                        },
+                        { enableHighAccuracy: false, timeout: 12000, maximumAge: 300000 }
+                    );
+                    return;
+                }
                 btns.forEach(b => {
                     b.innerHTML = '📍 Pakai Lokasi Saya (GPS)';
                     b.disabled = false;
                 });
                 if (!isAutomatic && err.code === err.PERMISSION_DENIED) {
-                    alert('Izin akses lokasi ditolak di browser. Aktifkan izin lokasi untuk menggunakan fitur ini.');
+                    alert('Izin akses lokasi diblokir di browser. Ketuk ikon gembok 🔒 di samping bilah URL atas browser -> Izin Situs -> Ubah Lokasi menjadi Izinkan.');
                 }
             },
-            { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+            { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 }
         );
     };
 
@@ -1908,8 +2069,86 @@ new class extends Component
     window.lastSelectedPlaces = window.lastSelectedPlaces || {};
     window.currentSearchPlaces = window.currentSearchPlaces || {};
 
+    window.cityCoordinates = {
+        'sidoarjo': { name: 'Sidoarjo', lat: -7.4478, lng: 112.7183, radius_km: 25, viewbox: '112.50,-7.30,112.85,-7.60' },
+        'surabaya': { name: 'Surabaya', lat: -7.2575, lng: 112.7521, radius_km: 25, viewbox: '112.58,-7.15,112.88,-7.38' },
+        'malang': { name: 'Malang', lat: -7.9839, lng: 112.6214, radius_km: 30, viewbox: '112.45,-7.80,112.80,-8.15' },
+        'gresik': { name: 'Gresik', lat: -7.1566, lng: 112.6555, radius_km: 25, viewbox: '112.45,-7.00,112.75,-7.30' }
+    };
+
+    window.calculateDistanceBetweenKm = function(lat1, lon1, lat2, lon2) {
+        const R = 6371;
+        const dLat = (lat2 - lat1) * Math.PI / 180;
+        const dLon = (lon2 - lon1) * Math.PI / 180;
+        const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                  Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                  Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+    };
+
+    window.getMapLocationContext = function () {
+        let lat = null, lng = null, destAddress = '';
+        if (typeof markerDest !== 'undefined' && markerDest && markerDest.getLatLng) {
+            const p = markerDest.getLatLng();
+            if (p && p.lat && p.lng) { lat = p.lat; lng = p.lng; }
+        }
+        if (!lat && typeof $wire !== 'undefined' && $wire.destination_lat && $wire.destination_lng) {
+            lat = parseFloat($wire.destination_lat);
+            lng = parseFloat($wire.destination_lng);
+        }
+        if (!lat && typeof markerOrigin !== 'undefined' && markerOrigin && markerOrigin.getLatLng) {
+            const p = markerOrigin.getLatLng();
+            if (p && p.lat && p.lng) { lat = p.lat; lng = p.lng; }
+        }
+        if (!lat && typeof map !== 'undefined' && map && map.getCenter) {
+            const c = map.getCenter();
+            if (c && c.lat && c.lng) { lat = c.lat; lng = c.lng; }
+        }
+
+        const destInput = document.getElementById('destination_address');
+        if (destInput && destInput.value) {
+            destAddress = destInput.value.trim();
+        } else if (typeof $wire !== 'undefined' && $wire.destination_address) {
+            destAddress = $wire.destination_address.trim();
+        }
+
+        let detectedCityKey = 'sidoarjo';
+        if (lat && lng) {
+            let minDist = 999999;
+            for (const [key, info] of Object.entries(window.cityCoordinates)) {
+                const d = window.calculateDistanceBetweenKm(lat, lng, info.lat, info.lng);
+                if (d < minDist) { minDist = d; detectedCityKey = key; }
+            }
+        } else if (destAddress) {
+            const lower = destAddress.toLowerCase();
+            for (const [key, info] of Object.entries(window.cityCoordinates)) {
+                if (lower.includes(key)) { detectedCityKey = key; break; }
+            }
+        }
+
+        const cityConfig = window.cityCoordinates[detectedCityKey] || window.cityCoordinates['sidoarjo'];
+        return {
+            lat: lat || cityConfig.lat,
+            lng: lng || cityConfig.lng,
+            cityKey: detectedCityKey,
+            cityName: cityConfig.name,
+            viewbox: cityConfig.viewbox,
+            radius_km: cityConfig.radius_km,
+            destination: destAddress
+        };
+    };
+
     window.handlePlaceSearch = function (query, fieldType) {
         if (window.isSelectingPlace) return;
+
+        // Reset quick menus toko saat customer mengubah nama toko
+        if (fieldType === 'store_name') {
+            const quickContainer = document.getElementById('quick-store-menus');
+            if (quickContainer) {
+                quickContainer.classList.add('hidden');
+                quickContainer.innerHTML = '';
+            }
+        }
 
         // Jangan cari ulang jika nilai input sama persis dengan yang baru saja dipilih
         if (window.lastSelectedPlaces && window.lastSelectedPlaces[fieldType] && window.lastSelectedPlaces[fieldType] === (query || '').trim()) {
@@ -1938,7 +2177,16 @@ new class extends Component
             activePlaceController = new AbortController();
 
             try {
-                const res = await fetch(`/api/search-places?q=${encodeURIComponent(query.trim())}`, {
+                const mapCtx = (typeof window.getMapLocationContext === 'function')
+                    ? window.getMapLocationContext()
+                    : { lat: -7.4478, lng: 112.7183, cityKey: 'sidoarjo', cityName: 'Sidoarjo', destination: '' };
+
+                let searchUrl = `/api/search-places?q=${encodeURIComponent(query.trim())}`;
+                if (fieldType === 'store_name' || fieldType === 'origin_address') {
+                    searchUrl += `&city=${encodeURIComponent(mapCtx.cityKey)}&lat=${mapCtx.lat}&lng=${mapCtx.lng}&destination=${encodeURIComponent(mapCtx.destination)}`;
+                }
+
+                const res = await fetch(searchUrl, {
                     signal: activePlaceController.signal,
                     headers: { 'Accept': 'application/json' }
                 });
@@ -1946,7 +2194,7 @@ new class extends Component
                 const places = await res.json();
                 if (window.isSelectingPlace) return;
                 window.currentSearchPlaces[fieldType] = places;
-                renderPlaceDropdown(places, fieldType, query);
+                renderPlaceDropdown(places, fieldType, query, mapCtx.cityName);
             } catch (err) {
                 if (err.name !== 'AbortError') {
                     console.error('Place search error:', err);
@@ -1961,19 +2209,22 @@ new class extends Component
         if (fieldType === 'store_name') return document.getElementById('store-search-spinner');
         if (fieldType === 'origin_address') return document.getElementById('origin-search-spinner');
         if (fieldType === 'destination_address') return document.getElementById('dest-search-spinner');
+        if (fieldType === 'description') return document.getElementById('product-search-spinner');
         return null;
     }
 
-    window.renderPlaceDropdown = function (places, fieldType, query) {
+    window.renderPlaceDropdown = function (places, fieldType, query, cityName) {
         const dropdown = document.getElementById('dropdown-' + fieldType);
         if (!dropdown) return;
+
+        const resolvedCity = cityName || (typeof window.getMapLocationContext === 'function' ? window.getMapLocationContext().cityName : 'Sidoarjo');
 
         if (!places || places.length === 0) {
             dropdown.innerHTML = `
                 <div class="p-4 text-center text-slate-500 text-xs">
                     <span class="block text-xl mb-1">🔍</span>
-                    <span class="font-bold text-slate-700">Tidak ada lokasi untuk "${escapeHtml(query)}"</span>
-                    <span class="block text-[10px] text-slate-400 mt-1">Coba kata kunci lain atau gunakan tombol "Cari Toko"</span>
+                    <span class="font-bold text-slate-700">Tidak ada toko/lokasi untuk "${escapeHtml(query)}" di sekitar ${escapeHtml(resolvedCity)}</span>
+                    <span class="block text-[10px] text-slate-400 mt-1">Coba kata kunci lain atau geser pin toko langsung pada peta</span>
                 </div>
             `;
             dropdown.classList.remove('hidden');
@@ -1982,7 +2233,7 @@ new class extends Component
 
         let html = `
             <div class="px-3.5 py-2 bg-slate-50/90 border-b border-slate-100 flex items-center justify-between text-[10px] font-bold text-slate-500 uppercase tracking-wider sticky top-0 z-10 backdrop-blur-xs">
-                <span>Pilihan Toko & Lokasi (${places.length})</span>
+                <span>Pilihan Toko & Lokasi (${places.length}) • ${escapeHtml(resolvedCity)}</span>
                 <span class="text-rose-600 font-semibold">Klik untuk pasang pin 📍</span>
             </div>
             <div class="py-1">
@@ -2027,6 +2278,254 @@ new class extends Component
         if (!str) return '';
         return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
     }
+
+    /* =========================================================================
+     * LIVE AUTOCOMPLETE & QUICK MENUS UNTUK NAMA BARANG / DETAIL BELANJAAN
+     * ========================================================================= */
+    let searchProductTimer = null;
+    let activeProductController = null;
+    window.currentSearchProducts = [];
+
+    window.handleProductSearch = function (query) {
+        if (window.isSelectingPlace) return;
+
+        clearTimeout(searchProductTimer);
+
+        const dropdown = document.getElementById('dropdown-description');
+        const spinner = document.getElementById('product-search-spinner');
+
+        const storeInput = document.getElementById('store_name');
+        const storeName = storeInput ? storeInput.value.trim() : '';
+
+        // Jika input kosong dan tidak ada toko terpilih, sembunyikan dropdown
+        if ((!query || query.trim().length < 1) && !storeName) {
+            if (dropdown) dropdown.classList.add('hidden');
+            if (spinner) spinner.classList.add('hidden');
+            return;
+        }
+
+        if (spinner) spinner.classList.remove('hidden');
+
+        searchProductTimer = setTimeout(async () => {
+            if (activeProductController) {
+                activeProductController.abort();
+            }
+            activeProductController = new AbortController();
+
+            try {
+                let url = `/api/search-products?q=${encodeURIComponent((query || '').trim())}`;
+                if (storeName) {
+                    url += `&store_name=${encodeURIComponent(storeName)}`;
+                }
+
+                const res = await fetch(url, {
+                    signal: activeProductController.signal,
+                    headers: { 'Accept': 'application/json' }
+                });
+                if (!res.ok) throw new Error('Product search failed');
+                const products = await res.json();
+                window.currentSearchProducts = products;
+                renderProductDropdown(products, query, storeName);
+            } catch (err) {
+                if (err.name !== 'AbortError') {
+                    console.error('Product search error:', err);
+                }
+            } finally {
+                if (spinner) spinner.classList.add('hidden');
+            }
+        }, 200);
+    };
+
+    window.renderProductDropdown = function (products, query, storeName) {
+        const dropdown = document.getElementById('dropdown-description');
+        if (!dropdown) return;
+
+        // Jika tidak ada produk yang cocok untuk toko ini, jangan tampilkan popup agar customer bebas mengetik pesanan baru
+        if (!products || products.length === 0) {
+            dropdown.classList.add('hidden');
+            dropdown.innerHTML = '';
+            return;
+        }
+
+        let titleText = storeName 
+            ? `Pilihan Menu dari ${escapeHtml(storeName)} (${products.length})` 
+            : `Rekomendasi Menu Terdaftar (${products.length})`;
+
+        let html = `
+            <div class="px-3.5 py-2 bg-slate-50/90 border-b border-slate-100 flex items-center justify-between text-[10px] font-bold text-slate-500 uppercase tracking-wider sticky top-0 z-10 backdrop-blur-xs">
+                <span>🍽️ ${titleText}</span>
+                <span class="text-rose-600 font-semibold">Klik untuk pilih</span>
+            </div>
+            <div class="py-1">
+        `;
+
+        products.forEach((p, index) => {
+            const hasImg = p.image && p.image.length > 5;
+            html += `
+                <div 
+                    data-index="${index}"
+                    onmousedown="event.preventDefault(); window.selectProductByIndex(${index});"
+                    class="px-3.5 py-2.5 hover:bg-rose-50/80 transition duration-150 cursor-pointer flex items-center justify-between gap-3 group select-none border-b border-slate-50 last:border-b-0"
+                >
+                    <div class="flex items-center gap-3 min-w-0 flex-1">
+                        <div class="w-9 h-9 rounded-xl bg-amber-50 border border-amber-100 flex items-center justify-center shrink-0 overflow-hidden shadow-2xs group-hover:scale-105 transition-transform">
+                            ${hasImg 
+                                ? `<img src="${p.image}" alt="${escapeHtml(p.name)}" class="w-full h-full object-cover">` 
+                                : `<span class="text-base">🍲</span>`}
+                        </div>
+                        <div class="min-w-0 flex-1">
+                            <span class="font-bold text-xs text-slate-800 group-hover:text-rose-600 truncate block transition-colors">${escapeHtml(p.name)}</span>
+                            <span class="text-[10px] text-slate-500 truncate block mt-0.5">🏪 ${escapeHtml(p.merchant_name || 'Mitra Toko')}</span>
+                        </div>
+                    </div>
+                    <div class="text-right shrink-0">
+                        <span class="inline-block bg-rose-50 text-rose-700 border border-rose-200/80 font-extrabold text-[11px] px-2 py-0.5 rounded-lg group-hover:bg-rose-600 group-hover:text-white transition-colors">
+                            ${p.formatted_price}
+                        </span>
+                    </div>
+                </div>
+            `;
+        });
+
+        html += `</div>`;
+        dropdown.innerHTML = html;
+        dropdown.classList.remove('hidden');
+    };
+
+    window.selectProductByIndex = function (index) {
+        const product = window.currentSearchProducts[index];
+        if (!product) return;
+
+        // 1. Isi deskripsi / nama barang
+        const descEl = document.getElementById('description');
+        if (descEl) {
+            descEl.value = product.name;
+        }
+        try {
+            $wire.set('description', product.name, false);
+        } catch (e) {
+            console.warn('Livewire description sync notice:', e);
+        }
+
+        // 2. Isi estimasi harga
+        if (product.price && product.price > 0) {
+            try {
+                $wire.set('estimated_item_price', product.price, false);
+            } catch (e) {}
+
+            const priceInput = document.getElementById('estimated_item_price_input');
+            if (priceInput) {
+                priceInput.value = (product.price).toLocaleString('id-ID');
+                priceInput.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+        }
+
+        // 3. Jika toko belum diisi, otomatis isi nama toko & alamatnya
+        const storeInput = document.getElementById('store_name');
+        if (storeInput && (!storeInput.value || storeInput.value.trim() === '')) {
+            storeInput.value = product.merchant_name;
+            try {
+                $wire.set('store_name', product.merchant_name, false);
+            } catch (e) {}
+        }
+
+        const originInput = document.getElementById('origin_address');
+        if (originInput && (!originInput.value || originInput.value.trim() === '') && product.merchant_address) {
+            originInput.value = product.merchant_address;
+            try {
+                $wire.set('origin_address', product.merchant_address, false);
+            } catch (e) {}
+        }
+
+        if (product.merchant_lat && product.merchant_lng) {
+            try {
+                $wire.updateCoordinates('origin', parseFloat(product.merchant_lat), parseFloat(product.merchant_lng));
+            } catch (e) {}
+            if (markerOrigin) {
+                markerOrigin.setLatLng([parseFloat(product.merchant_lat), parseFloat(product.merchant_lng)]);
+            }
+        }
+
+        // Tutup dropdown
+        window.closeAllPlaceDropdowns();
+
+        // Muat quick pills toko jika ada
+        if (product.merchant_name) {
+            window.loadQuickStoreMenus(product.merchant_name);
+        }
+    };
+
+    window.loadQuickStoreMenus = async function (storeName, merchantId) {
+        const container = document.getElementById('quick-store-menus');
+        if (!container || !storeName) return;
+
+        try {
+            let url = `/api/search-products?store_name=${encodeURIComponent(storeName)}`;
+            if (merchantId) url += `&merchant_id=${merchantId}`;
+
+            const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+            if (!res.ok) return;
+            const prods = await res.json();
+
+            // Pastikan toko pada input saat ini masih cocok dengan storeName
+            const currentStore = document.getElementById('store_name') ? document.getElementById('store_name').value.trim() : '';
+            if (currentStore && currentStore.toLowerCase() !== storeName.toLowerCase()) {
+                return;
+            }
+
+            if (!prods || prods.length === 0) {
+                container.classList.add('hidden');
+                container.innerHTML = '';
+                return;
+            }
+
+            let pills = `
+                <div class="w-full flex items-center justify-between text-[10px] text-slate-500 font-bold mb-0.5">
+                    <span>✨ Menu populer di warung ini (klik untuk isi otomatis):</span>
+                </div>
+            `;
+            prods.slice(0, 5).forEach(p => {
+                pills += `
+                    <button 
+                        type="button" 
+                        onclick="window.applyQuickMenu('${escapeHtml(p.name)}', ${p.price})"
+                        class="bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-600 border border-slate-200 hover:border-rose-300 rounded-xl px-2.5 py-1 text-[11px] font-semibold transition flex items-center gap-1.5 shadow-2xs"
+                        title="Klik untuk memilih menu ${escapeHtml(p.name)}"
+                    >
+                        <span>🍲 ${escapeHtml(p.name)}</span>
+                        <span class="text-rose-600 font-bold text-[10px]">${p.formatted_price}</span>
+                    </button>
+                `;
+            });
+            container.innerHTML = pills;
+            container.classList.remove('hidden');
+        } catch (e) {
+            console.warn('Error loading quick store menus:', e);
+        }
+    };
+
+    window.applyQuickMenu = function (name, price) {
+        const descEl = document.getElementById('description');
+        if (descEl) {
+            descEl.value = name;
+        }
+        try {
+            $wire.set('description', name, false);
+        } catch (e) {}
+
+        if (price && price > 0) {
+            try {
+                $wire.set('estimated_item_price', price, false);
+            } catch (e) {}
+
+            const priceInput = document.getElementById('estimated_item_price_input');
+            if (priceInput) {
+                priceInput.value = Number(price).toLocaleString('id-ID');
+                priceInput.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+        }
+        window.closeAllPlaceDropdowns();
+    };
 
     window.selectPlaceByIndex = function (index, fieldType) {
         const list = window.currentSearchPlaces ? window.currentSearchPlaces[fieldType] : null;
@@ -2082,6 +2581,11 @@ new class extends Component
                 dispCoords.innerHTML = `<span class="text-emerald-700 font-extrabold">✓ Lat: ${Number(place.lat).toFixed(5)}, Lng: ${Number(place.lng).toFixed(5)}</span>`;
             }
 
+            // Muat menu populer di toko ini secara otomatis
+            if (typeof window.loadQuickStoreMenus === 'function') {
+                window.loadQuickStoreMenus(place.name, place.merchant_id || null);
+            }
+
         } else if (fieldType === 'destination_address') {
             window.lastSelectedPlaces['destination_address'] = (place.address || place.display_name || '').trim();
 
@@ -2126,7 +2630,8 @@ new class extends Component
 
     window.closeAllPlaceDropdowns = function () {
         clearTimeout(searchPlaceTimer);
-        ['store_name', 'origin_address', 'destination_address'].forEach(id => {
+        if (typeof searchProductTimer !== 'undefined') clearTimeout(searchProductTimer);
+        ['store_name', 'origin_address', 'destination_address', 'description'].forEach(id => {
             const dropdown = document.getElementById('dropdown-' + id);
             if (dropdown) dropdown.classList.add('hidden');
             const spinner = getSpinnerForField(id);
@@ -2135,7 +2640,7 @@ new class extends Component
     };
 
     document.addEventListener('pointerdown', function (e) {
-        if (!e.target.closest('#store-name-wrapper') && !e.target.closest('#origin-address-wrapper') && !e.target.closest('#destination-address-wrapper')) {
+        if (!e.target.closest('#store-name-wrapper') && !e.target.closest('#origin-address-wrapper') && !e.target.closest('#destination-address-wrapper') && !e.target.closest('#description-wrapper')) {
             closeAllPlaceDropdowns();
         }
     });

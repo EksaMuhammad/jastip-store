@@ -38,6 +38,7 @@ class AppServiceProvider extends ServiceProvider
             'customer' => \App\Models\Customer::class,
             'jastiper' => \App\Models\Jastiper::class,
             'admin' => \App\Models\Admin::class,
+            'merchant' => \App\Models\Merchant::class,
         ]);
 
         $this->bootMidtransSettings();

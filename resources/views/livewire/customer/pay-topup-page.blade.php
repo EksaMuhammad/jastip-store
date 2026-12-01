@@ -68,8 +68,11 @@
                     <div class="text-base">Top Up Berhasil Disetujui!</div>
                     <p class="text-xs text-emerald-600 font-normal">Saldo dompet sebesar <b>Rp{{ number_format($topup->amount, 0, ',', '.') }}</b> telah ditambahkan ke akun Anda.</p>
                     <div class="pt-3 flex flex-wrap items-center justify-center gap-2">
-                        <a href="{{ route('customer.wallet.topup.invoice', $topup->id) }}" target="_blank" class="inline-flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition shadow-sm">
-                            <span>📄</span> Cetak Bukti Top-Up
+                        <a href="{{ route('customer.wallet.topup.invoice', ['id' => $topup->id, 'format' => 'faktur']) }}" target="_blank" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition shadow-sm">
+                            <span>📄</span> Cetak Faktur (A4)
+                        </a>
+                        <a href="{{ route('customer.wallet.topup.invoice', ['id' => $topup->id, 'format' => 'struk']) }}" target="_blank" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl transition shadow-sm">
+                            <span>🧾</span> Cetak Struk (Thermal POS)
                         </a>
                         @if(session('return_order_payment_id'))
                             <a href="{{ route('customer.orders.payment.page', session('return_order_payment_id')) }}" class="inline-block px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition shadow-md">

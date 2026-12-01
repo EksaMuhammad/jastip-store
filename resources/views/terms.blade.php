@@ -3,13 +3,49 @@
 @section('title', 'Syarat & Ketentuan Penggunaan Layanan')
 
 @section('content')
+@php
+    $from = request('from');
+    $referer = request()->headers->get('referer', '');
+    $prevUrl = url()->previous();
+    $isFromLogin = ($from === 'login') 
+        || str_contains($referer, '/login') 
+        || str_contains($prevUrl, '/login');
+
+    if ($isFromLogin) {
+        $backUrl = route('login');
+        $backLabel = 'Kembali ke Halaman Masuk';
+    } elseif ($from === 'profile' || str_contains($referer, '/profile') || str_contains($prevUrl, '/profile')) {
+        if (Auth::guard('jastiper')->check()) {
+            $backUrl = route('jastiper.profile');
+            $backLabel = 'Kembali ke Profil';
+        } elseif (Auth::guard('customer')->check()) {
+            $backUrl = route('customer.profile');
+            $backLabel = 'Kembali ke Profil';
+        } else {
+            $backUrl = route('login');
+            $backLabel = 'Kembali ke Halaman Masuk';
+        }
+    } elseif (Auth::guard('jastiper')->check()) {
+        $backUrl = route('jastiper.profile');
+        $backLabel = 'Kembali ke Profil';
+    } elseif (Auth::guard('customer')->check()) {
+        $backUrl = route('customer.profile');
+        $backLabel = 'Kembali ke Profil';
+    } elseif (Auth::guard('admin')->check()) {
+        $backUrl = route('admin.dashboard');
+        $backLabel = 'Kembali ke Dashboard';
+    } else {
+        $backUrl = url('/');
+        $backLabel = 'Kembali ke Beranda';
+    }
+@endphp
 <!-- Top Back Navigation Bar -->
 <div class="bg-white border-b border-slate-200/80 sticky top-0 z-30 px-4 py-3 shadow-2xs">
     <div class="max-w-7xl mx-auto flex items-center">
-        <a href="{{ route('customer.profile') }}" 
+        <a href="{{ $backUrl }}" 
            class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 hover:text-rose-600 bg-slate-50 hover:bg-rose-50 border border-slate-200 px-3 py-1.5 rounded-xl transition group">
             <svg class="w-4 h-4 transition-transform group-hover:-translate-x-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 19l-7-7 7-7"></path></svg>
-            <span>Kembali ke Profil</span>
+            <span>{{ $backLabel }}</span>
         </a>
     </div>
 </div>

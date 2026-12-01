@@ -71,6 +71,44 @@
                     hovered: 0,
                     reviewText: '{{ old('review_text', '') }}',
                     submitting: false,
+                    async submitRating() {
+                        if (this.rating < 1 || this.submitting) return;
+                        this.submitting = true;
+                        try {
+                            const res = await fetch('{{ route('customer.orders.rating.store', ['id' => $order->id]) }}', {
+                                method: 'POST',
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    'Accept': 'application/json',
+                                    'X-CSRF-TOKEN': '{{ csrf_token() }}'
+                                },
+                                body: JSON.stringify({
+                                    rating: this.rating,
+                                    review_text: this.reviewText
+                                })
+                            });
+                            const data = await res.json().catch(() => null);
+                            if (res.ok && (!data || data.success !== false)) {
+                                if (typeof window.customerNotify === 'function') {
+                                    window.customerNotify((data && data.message) ? data.message : 'Terima kasih! Rating & review berhasil disimpan.', true);
+                                }
+                                setTimeout(() => {
+                                    window.location.replace((data && data.redirect_url) ? data.redirect_url : '{{ route('customer.dashboard') }}');
+                                }, 300);
+                            } else {
+                                this.submitting = false;
+                                const errMsg = (data && data.message) ? data.message : 'Gagal menyimpan rating. Silakan coba lagi.';
+                                if (typeof window.customerNotify === 'function') {
+                                    window.customerNotify(errMsg, false);
+                                } else {
+                                    alert(errMsg);
+                                }
+                            }
+                        } catch (err) {
+                            this.submitting = false;
+                            alert('Terjadi kendala jaringan saat mengirim rating. Silakan coba lagi.');
+                        }
+                    }
                 }"
                 class="bg-white border border-slate-200/80 p-6 rounded-3xl shadow-sm space-y-5"
             >
@@ -79,7 +117,7 @@
                     <p class="text-[10px] text-slate-400">Ketuk bintang untuk memberi nilai layanan Jastiper.</p>
                 </div>
 
-                <form method="POST" action="{{ route('customer.orders.rating.store', ['id' => $order->id]) }}" @submit="submitting = true">
+                <form method="POST" action="{{ route('customer.orders.rating.store', ['id' => $order->id]) }}" @submit.prevent="submitRating">
                     @csrf
 
                     <!-- Star Picker -->

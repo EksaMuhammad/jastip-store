@@ -11,19 +11,16 @@
         <div class="absolute top-10 -right-4 w-28 h-28 bg-white/10 rounded-full"></div>
         <div class="absolute -bottom-6 left-1/3 w-24 h-24 bg-white/10 rounded-full"></div>
 
-        <div class="relative z-10 max-w-lg mx-auto px-4 flex items-center justify-between">
-            <div class="flex items-center gap-3">
-                <a href="{{ route('jastiper.dashboard') }}" class="text-white/80 hover:text-white transition">
-                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 19l-7-7 7-7"></path>
-                    </svg>
-                </a>
-                <div>
-                    <h1 class="font-display font-black text-xl text-white tracking-tight">Riwayat Pesanan</h1>
-                    <p class="text-[11px] text-white/80 font-medium">Rekap seluruh pesanan jastip yang telah selesai & ditangani</p>
-                </div>
+        <div class="relative z-10 max-w-lg mx-auto px-4 flex items-center gap-3">
+            <a href="{{ route('jastiper.dashboard') }}" class="text-white/80 hover:text-white transition">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 19l-7-7 7-7"></path>
+                </svg>
+            </a>
+            <div>
+                <h1 class="font-display font-black text-xl text-white tracking-tight">Riwayat Pesanan</h1>
+                <p class="text-[11px] text-white/80 font-medium">Rekap seluruh pesanan jastip yang telah selesai & ditangani</p>
             </div>
-            <span class="text-2xl">📋</span>
         </div>
     </div>
 

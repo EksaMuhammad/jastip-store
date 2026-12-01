@@ -1,6 +1,13 @@
 <!-- Top Notification Bar -->
 <div class="bg-slate-900 text-white py-2 px-4 text-center text-xs font-medium tracking-wide">
-    JastipKuy Malang: Layanan Kini Tersedia di Area Malang Raya & Sekitarnya!
+    @auth('jastiper')
+        @php
+            $headerCity = auth('jastiper')->user()->wilayah?->name ?: 'Jawa Timur';
+        @endphp
+        JastipKuy {{ $headerCity }}: Layanan Jastip & Titip Belanja On-Demand Siap Melayani Anda!
+    @else
+        JastipKuy: Layanan Jasa Titip On-Demand Wilayah Terpercaya (Sidoarjo, Surabaya, Malang & Sekitarnya)!
+    @endauth
 </div>
 
 <!-- Navbar Header -->
@@ -25,7 +32,6 @@
                 <nav class="hidden md:flex items-center gap-8">
                     <a href="{{ route('customer.dashboard') }}" class="text-sm font-semibold {{ request()->is('customer/dashboard') ? 'text-rose-600 font-extrabold' : 'text-slate-600 hover:text-rose-600' }} transition">Beranda</a>
                     <a href="{{ route('customer.booking') }}" class="text-sm font-semibold {{ request()->is('customer/booking') ? 'text-rose-600 font-extrabold' : 'text-slate-600 hover:text-rose-600' }} transition">Booking Jastiper</a>
-                    <a href="{{ route('customer.orders.create') }}" class="text-sm font-semibold {{ request()->is('customer/orders/create') ? 'text-rose-600 font-extrabold' : 'text-slate-600 hover:text-rose-600' }} transition">Pesan Jastip</a>
                     <a href="{{ route('customer.cart.index') }}" class="text-sm font-semibold {{ request()->is('customer/cart*') ? 'text-rose-600 font-extrabold' : 'text-slate-600 hover:text-rose-600' }} transition flex items-center gap-1.5">
                         <span>Keranjang</span>
                         @php
@@ -38,7 +44,7 @@
                     <a href="{{ route('customer.activity', ['tab' => 'riwayat']) }}" class="text-sm font-semibold {{ request()->query('tab') === 'riwayat' ? 'text-rose-600 font-extrabold' : 'text-slate-600 hover:text-rose-600' }} transition">Riwayat</a>
                     <a href="{{ route('customer.profile') }}" class="text-sm font-semibold {{ request()->is('customer/profile*') ? 'text-rose-600 font-extrabold' : 'text-slate-600 hover:text-rose-600' }} transition">Profil Saya</a>
                 </nav>
-            @elseif(request()->is('jastiper/*', 'jastiper'))
+            @elseif(request()->is('jastiper/*', 'jastiper') || Auth::guard('jastiper')->check())
                 <nav class="hidden md:flex items-center gap-8">
                     <a href="{{ route('jastiper.dashboard') }}" class="text-sm font-semibold {{ request()->is('jastiper/dashboard') ? 'text-rose-600 font-extrabold' : 'text-slate-600 hover:text-rose-600' }} transition">Beranda</a>
                     <a href="{{ route('jastiper.area') }}" class="text-sm font-semibold {{ request()->is('jastiper/area') ? 'text-rose-600 font-extrabold' : 'text-slate-600 hover:text-rose-600' }} transition">Area Kerja</a>
@@ -58,9 +64,7 @@
             <!-- Authentication / Action Buttons -->
             <div class="flex items-center gap-3">
                 @if (request()->is('jastiper*', 'jastiper') && Auth::guard('jastiper')->check())
-                    <a href="{{ route('jastiper.dashboard') }}" id="btn-dashboard" class="inline-flex items-center justify-center bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm px-4 py-2.5 rounded-sm shadow-sm transition">
-                        Dashboard Jastiper
-                    </a>
+                    <x-jastiper.jastiper-notification-dropdown />
                 @elseif (Auth::guard('customer')->check())
                     @php
                         $currentCustomerId = Auth::guard('customer')->id();
@@ -79,10 +83,25 @@
                             ->get();
 
                         // 3. Pesan Chat Belum Dibaca
-                        $unreadChatCount = \App\Models\Chat::whereHas('order', fn($q) => $q->where('customer_id', $currentCustomerId))
-                            ->where('sender_role', '!=', 'customer')
-                            ->where('is_read', false)
-                            ->count();
+                        $unreadChatsQuery = \App\Models\Chat::whereHas('order', fn($q) => $q->where('customer_id', $currentCustomerId))
+                            ->unreadFor('customer');
+                        $unreadChatCount = (clone $unreadChatsQuery)->count();
+                        $initialCustomerUnreadChats = (clone $unreadChatsQuery)
+                            ->with(['order.jastiper'])
+                            ->latest()
+                            ->take(6)
+                            ->get()
+                            ->map(function ($chat) {
+                                return [
+                                    'id' => $chat->id,
+                                    'order_id' => $chat->order_id,
+                                    'jastiper_name' => $chat->order?->jastiper?->name ?? 'Jastiper',
+                                    'order_description' => \Illuminate\Support\Str::limit($chat->order?->description ?? ('Pesanan #' . $chat->order_id), 28),
+                                    'message' => $chat->message,
+                                    'created_at_human' => $chat->created_at->diffForHumans(),
+                                    'chat_url' => route('customer.chats'),
+                                ];
+                            })->values();
 
                         // 4. Notifikasi Pesanan Aktif Berjalan (Belanja, Diambil, Diantar, Tiba di Tujuan)
                         $activeOrderUpdates = \App\Models\Order::where('customer_id', $currentCustomerId)
@@ -118,20 +137,65 @@
                             ->take(2)
                             ->get();
 
-                        $actionableCount = $pendingAdjustments->count() + $disputedOrders->count();
+                        $actionableCount = $pendingAdjustments->count() + $disputedOrders->count() + $unreadChatCount;
                         $totalNotificationCount = $pendingAdjustments->count() 
                             + $disputedOrders->count() 
-                            + ($unreadChatCount > 0 ? 1 : 0)
+                            + $unreadChatCount
                             + $activeOrderUpdates->count()
                             + $ordersWithOffers->count()
                             + $recentTopups->count()
                             + $unratedOrders->count();
                     @endphp
 
-                    <!-- Lonceng Notifikasi & Aktivitas Customer -->
-                    <div class="relative" x-data="{ openNotifications: false }" @click.outside="openNotifications = false">
+                    <!-- Lonceng Notifikasi & Aktivitas Customer (Polling Real-time 5 Detik di Semua Halaman) -->
+                    <script>
+                        window.customerNotifBell = function() {
+                            return {
+                                openNotifications: false,
+                                unreadChatCount: {{ (int) $unreadChatCount }},
+                                unreadChats: @json($initialCustomerUnreadChats),
+                                totalCount: {{ (int) $totalNotificationCount }},
+                                actionableCount: {{ (int) $actionableCount }},
+                                async refreshNotifs(force = false) {
+                                    if (!force && document.hidden) return;
+                                    try {
+                                        const res = await fetch('{{ route('customer.notifications.live', [], false) }}', {
+                                            headers: { 'Accept': 'application/json' }
+                                        });
+                                        if (res.ok) {
+                                            const data = await res.json();
+                                            this.unreadChatCount = data.unread_chat_count ?? 0;
+                                            this.unreadChats = Array.isArray(data.unread_chats) ? data.unread_chats : [];
+                                            this.actionableCount = data.actionable_count ?? 0;
+                                            this.totalCount = data.total_badge_count ?? 0;
+                                        }
+                                    } catch (e) {}
+                                },
+                                openCustomerChat(chat) {
+                                    this.openNotifications = false;
+                                    if (typeof window.openOrderChat === 'function') {
+                                        window.openOrderChat(chat.order_id, chat.order_description);
+                                    } else if (document.querySelector('[x-data*="orderChatModal"]')) {
+                                        window.dispatchEvent(new CustomEvent('open-chat', {
+                                            detail: { orderId: chat.order_id, orderLabel: chat.order_description }
+                                        }));
+                                    } else {
+                                        window.location.href = chat.chat_url || '{{ route('customer.chats', [], false) }}';
+                                    }
+                                },
+                                init() {
+                                    setInterval(() => this.refreshNotifs(false), 5000);
+                                    document.addEventListener('visibilitychange', () => {
+                                        if (!document.hidden) this.refreshNotifs(true);
+                                    });
+                                    window.addEventListener('chat-read', () => this.refreshNotifs(true));
+                                }
+                            };
+                        };
+                    </script>
+                    <div class="relative" x-data="customerNotifBell()" @click.outside="openNotifications = false">
                         <button type="button" 
-                                @click="openNotifications = !openNotifications"
+                                @click="openNotifications = !openNotifications; if (openNotifications) refreshNotifs(true);"
                                 id="btn-customer-notifications"
                                 class="relative p-2 rounded-full bg-slate-100 hover:bg-amber-50 text-slate-700 hover:text-amber-600 transition shrink-0 focus:outline-none cursor-pointer"
                                 title="Notifikasi & Pembaruan Aktivitas">
@@ -139,11 +203,12 @@
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path>
                             </svg>
                             
-                            @if($totalNotificationCount > 0)
-                                <span class="absolute -top-1 -right-1 bg-rose-600 text-white text-[10px] font-black min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center leading-none border-2 border-white shadow-xs">
-                                    {{ $totalNotificationCount > 9 ? '9+' : $totalNotificationCount }}
-                                </span>
-                            @endif
+                            <span x-show="totalCount > 0"
+                                  x-cloak
+                                  x-text="totalCount > 9 ? '9+' : totalCount"
+                                  class="customer-notif-badge absolute -top-1 -right-1 bg-rose-600 text-white text-[10px] font-black min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center leading-none border-2 border-white shadow-xs">
+                                {{ $totalNotificationCount > 9 ? '9+' : ($totalNotificationCount > 0 ? $totalNotificationCount : '') }}
+                            </span>
                         </button>
 
                         <!-- Mobile Backdrop Overlay -->
@@ -164,7 +229,7 @@
                              x-transition:leave="transition ease-in duration-150"
                              x-transition:leave-start="opacity-100 scale-100 translate-y-0"
                              x-transition:leave-end="opacity-0 scale-95 -translate-y-2"
-                             class="absolute right-0 top-full mt-2 w-[calc(100vw-2rem)] sm:w-96 max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 z-50 overflow-hidden text-left">
+                             class="fixed left-3 right-3 top-16 mx-auto max-w-md sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:mx-0 sm:w-96 bg-white rounded-2xl shadow-2xl border border-slate-200 z-50 overflow-hidden text-left">
                             
                             <!-- Header Dropdown -->
                             <div class="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
@@ -173,15 +238,8 @@
                                     <span class="font-extrabold text-xs tracking-tight">Notifikasi & Aktivitas</span>
                                 </div>
                                 <div class="flex items-center gap-2">
-                                    @if($actionableCount > 0)
-                                        <span class="bg-rose-500 text-white text-[10px] font-extrabold px-2 py-0.5 rounded-full">
-                                            {{ $actionableCount }} Perlu Tindakan
-                                        </span>
-                                    @elseif($totalNotificationCount > 0)
-                                        <span class="bg-slate-700 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
-                                            {{ $totalNotificationCount }} Pembaruan
-                                        </span>
-                                    @endif
+                                    <span x-show="actionableCount > 0" x-cloak class="bg-rose-500 text-white text-[10px] font-extrabold px-2 py-0.5 rounded-full" x-text="actionableCount + ' Perlu Tindakan'"></span>
+                                    <span x-show="actionableCount === 0 && totalCount > 0" x-cloak class="bg-slate-700 text-white text-[10px] font-bold px-2 py-0.5 rounded-full" x-text="totalCount + ' Pembaruan'"></span>
                                     <button type="button" @click="openNotifications = false" class="text-slate-400 hover:text-white p-1 rounded-lg sm:hidden" title="Tutup">
                                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                                     </button>
@@ -189,7 +247,7 @@
                             </div>
 
                             <!-- List Notifikasi -->
-                            <div class="max-h-[420px] overflow-y-auto divide-y divide-slate-100 p-2 space-y-1.5">
+                            <div class="max-h-[calc(100vh-10rem)] sm:max-h-[420px] overflow-y-auto divide-y divide-slate-100 p-2 space-y-1.5">
                                 
                                 <!-- 1. Perubahan Harga Toko (Perlu Tindakan Customer) -->
                                 @foreach($pendingAdjustments as $adj)
@@ -243,22 +301,42 @@
                                     </div>
                                 @endforeach
 
-                                <!-- 3. Pesan Chat Masuk -->
-                                @if($unreadChatCount > 0)
-                                    <div onclick="window.location.href='{{ route('customer.chats') }}'"
-                                         class="p-3 bg-rose-50/70 hover:bg-rose-100/80 rounded-xl border border-rose-100 transition cursor-pointer space-y-1">
-                                        <div class="flex items-center justify-between">
-                                            <div class="flex items-center gap-1.5 text-rose-700 font-extrabold text-xs">
-                                                <span>💬</span>
-                                                <span>Pesan Baru di Chat</span>
+                                <!-- 3. Pesan Chat Masuk (Live Real-time) -->
+                                <template x-if="unreadChatCount > 0 && unreadChats.length > 0">
+                                    <div class="space-y-1.5">
+                                        <template x-for="chat in unreadChats" :key="'cust-chat-' + chat.id">
+                                            <div @click="openCustomerChat(chat)"
+                                                 class="p-3 bg-rose-50/80 hover:bg-rose-100/90 rounded-xl border border-rose-200 transition cursor-pointer space-y-1 shadow-2xs">
+                                                <div class="flex items-center justify-between gap-2">
+                                                    <div class="flex items-center gap-1.5 text-rose-700 font-extrabold text-xs truncate">
+                                                        <span>💬</span>
+                                                        <span class="truncate" x-text="'Chat Baru: ' + chat.jastiper_name"></span>
+                                                    </div>
+                                                    <span class="text-[9px] bg-rose-600 text-white font-black px-1.5 py-0.5 rounded-full shrink-0">
+                                                        Baru
+                                                    </span>
+                                                </div>
+                                                <p class="text-xs font-semibold text-slate-800 line-clamp-2" x-text="'\u201C' + chat.message + '\u201D'"></p>
+                                                <div class="pt-0.5 flex items-center justify-between text-[10px] text-slate-400">
+                                                    <span class="truncate" x-text="'Pesanan #' + chat.order_id + ' (' + chat.order_description + ')'"></span>
+                                                    <span class="text-rose-600 font-extrabold shrink-0">Balas Chat →</span>
+                                                </div>
                                             </div>
-                                            <span class="text-[9px] bg-rose-600 text-white font-black px-1.5 py-0.2 rounded-full">
-                                                {{ $unreadChatCount }}
-                                            </span>
-                                        </div>
-                                        <p class="text-[11px] text-slate-600">Ada pesan terbaru dari Jastiper untuk pesanan Anda.</p>
+                                        </template>
                                     </div>
-                                @endif
+                                </template>
+                                <div x-show="unreadChatCount > 0 && unreadChats.length === 0" x-cloak
+                                     onclick="window.location.href='{{ route('customer.chats') }}'"
+                                     class="p-3 bg-rose-50/70 hover:bg-rose-100/80 rounded-xl border border-rose-100 transition cursor-pointer space-y-1">
+                                    <div class="flex items-center justify-between">
+                                        <div class="flex items-center gap-1.5 text-rose-700 font-extrabold text-xs">
+                                            <span>💬</span>
+                                            <span>Pesan Baru di Chat</span>
+                                        </div>
+                                        <span class="text-[9px] bg-rose-600 text-white font-black px-1.5 py-0.2 rounded-full" x-text="unreadChatCount"></span>
+                                    </div>
+                                    <p class="text-[11px] text-slate-600">Ada pesan terbaru dari Jastiper untuk pesanan Anda.</p>
+                                </div>
 
                                 <!-- 4. Tawaran Jastiper Masuk -->
                                 @foreach($ordersWithOffers as $offOrder)
@@ -368,14 +446,25 @@
                                 @endforeach
 
                                 <!-- Empty State -->
-                                @if($totalNotificationCount === 0)
-                                    <div class="py-8 text-center space-y-2">
-                                        <span class="text-3xl block">✨</span>
-                                        <p class="text-xs font-bold text-slate-700">Tidak ada notifikasi baru</p>
-                                        <p class="text-[10px] text-slate-400">Pembaruan aktivitas pesanan & saldo akan muncul di sini.</p>
-                                    </div>
-                                @endif
+                                <div x-show="totalCount === 0" x-cloak class="py-8 text-center space-y-2">
+                                    <span class="text-3xl block">✨</span>
+                                    <p class="text-xs font-bold text-slate-700">Tidak ada notifikasi baru</p>
+                                    <p class="text-[10px] text-slate-400">Pembaruan aktivitas pesanan & saldo akan muncul di sini.</p>
+                                </div>
 
+                            </div>
+
+                            <!-- Push Notification Toggle / Test -->
+                            <div class="px-3 py-2 bg-slate-100/90 border-t border-slate-200 flex items-center justify-between text-[10px]">
+                                <span class="font-bold text-slate-700 flex items-center gap-1.5">
+                                    <span>📱</span>
+                                    <span>Notifikasi Pop-up HP</span>
+                                </span>
+                                <button type="button" 
+                                        @click="if (window.jastipPushManager) { window.jastipPushManager.requestPermissionAndSubscribe(); } else { alert('PWA Push siap.'); }"
+                                        class="bg-slate-900 hover:bg-slate-800 text-white font-extrabold px-2.5 py-1 rounded-lg transition text-[9px] cursor-pointer shadow-xs">
+                                    Aktifkan / Uji Coba
+                                </button>
                             </div>
 
                             <!-- Footer -->
@@ -387,6 +476,7 @@
                         </div>
                     </div>
                 @elseif (Auth::guard('jastiper')->check())
+                    <x-jastiper.jastiper-notification-dropdown />
                     <a href="{{ route('jastiper.dashboard') }}" id="btn-dashboard" class="inline-flex items-center justify-center bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm px-4 py-2.5 rounded-sm shadow-sm transition">
                         Dashboard
                     </a>

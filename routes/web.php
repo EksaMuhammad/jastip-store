@@ -15,15 +15,27 @@ use App\Http\Controllers\RatingController;
 
 Route::get('/', function () {
     return view('welcome');
-});
+})->name('landing');
 
 Route::view('/faq', 'faq')->name('faq');
 Route::view('/syarat-ketentuan', 'terms')->name('terms');
 Route::view('/kebijakan-privasi', 'privacy')->name('privacy');
 Route::view('/tentang-kami', 'about')->name('about');
 
-// Live Autocomplete Place & Merchant Search
+// Live Autocomplete Place, Merchant, and Product Search
 Route::get('/api/search-places', [\App\Http\Controllers\Customer\SearchController::class, 'searchPlaces'])->name('api.search.places');
+Route::get('/api/search-products', [\App\Http\Controllers\Customer\SearchController::class, 'searchProducts'])->name('api.search.products');
+
+// CSRF Token refresh endpoint untuk SPA / AJAX polling & auto-retry
+Route::get('/csrf-token', function () {
+    return response()->json(['token' => csrf_token()]);
+})->name('csrf.token');
+
+// Web Push Notifications API (PWA Mobile Push)
+Route::get('/api/push/public-key', [\App\Http\Controllers\PushSubscriptionController::class, 'getPublicKey'])->name('api.push.public_key');
+Route::post('/api/push/subscribe', [\App\Http\Controllers\PushSubscriptionController::class, 'subscribe'])->name('api.push.subscribe');
+Route::post('/api/push/unsubscribe', [\App\Http\Controllers\PushSubscriptionController::class, 'unsubscribe'])->name('api.push.unsubscribe');
+Route::post('/api/push/test', [\App\Http\Controllers\PushSubscriptionController::class, 'testPush'])->name('api.push.test');
 
 // Public Read-Only Receipt / Nota Transaksi (Dapat diakses penerima tanpa login melalui token)
 Route::get('/orders/receipt/{order}', [DashboardController::class, 'publicOrderReceipt'])->name('orders.public_receipt');
@@ -78,6 +90,7 @@ Route::middleware('auth:customer')->group(function () {
     Route::delete('/customer/cart/clear', [\App\Http\Controllers\Customer\CartController::class, 'clear'])->name('customer.cart.clear');
     
     Route::get('/customer/orders/active-feed', [DashboardController::class, 'customerActiveOrdersFeed'])->name('customer.orders.active-feed');
+    Route::get('/customer/notifications/live', [DashboardController::class, 'customerLiveNotifications'])->name('customer.notifications.live');
     Route::get('/customer/orders/{id}', [DashboardController::class, 'customerOrderDetail'])->name('customer.orders.show');
     Route::get('/customer/orders/{id}/invoice', [DashboardController::class, 'customerOrderInvoice'])->name('customer.orders.invoice');
     Route::post('/customer/offers/{id}/accept', [DashboardController::class, 'customerAcceptOffer'])->name('customer.offers.accept');
@@ -132,6 +145,8 @@ Route::middleware('auth:jastiper')->group(function () {
     Route::get('/jastiper/verification', [DashboardController::class, 'jastiperVerification'])->name('jastiper.verification');
     Route::get('/jastiper/area', [DashboardController::class, 'jastiperArea'])->name('jastiper.area');
     Route::post('/jastiper/checkin', [DashboardController::class, 'jastiperCheckin'])->name('jastiper.checkin');
+    Route::post('/jastiper/location', [DashboardController::class, 'jastiperUpdateLocation'])->name('jastiper.location.update');
+    Route::post('/jastiper/gps-status', [DashboardController::class, 'jastiperUpdateGpsStatus'])->name('jastiper.gps-status.update');
     Route::post('/jastiper/orders/{id}/direct-accept', [DashboardController::class, 'jastiperDirectAccept'])->name('jastiper.orders.direct-accept');
     Route::post('/jastiper/orders/{id}/direct-reject', [DashboardController::class, 'jastiperDirectReject'])->name('jastiper.orders.direct-reject');
     Route::post('/jastiper/toggle-status', [DashboardController::class, 'jastiperToggleStatus'])->name('jastiper.toggle-status');
@@ -144,6 +159,8 @@ Route::middleware('auth:jastiper')->group(function () {
     Route::post('/jastiper/orders/{id}/offer', [DashboardController::class, 'jastiperSubmitOffer'])->name('jastiper.orders.offer');
     Route::post('/jastiper/orders/multi-offer', [DashboardController::class, 'jastiperMultiSubmitOffer'])->name('jastiper.orders.multi-offer');
     Route::post('/jastiper/orders/{id}/start-process', [DashboardController::class, 'jastiperStartProcessOrder'])->name('jastiper.orders.start-process');
+    Route::post('/jastiper/orders/{id}/start-pickup', [DashboardController::class, 'jastiperStartPickup'])->name('jastiper.orders.start-pickup');
+    Route::post('/jastiper/orders/{id}/stops/{stop_number}/start', [DashboardController::class, 'jastiperStartStop'])->name('jastiper.orders.stop.start');
     Route::post('/jastiper/orders/{id}/stops/{stop_number}/complete', [DashboardController::class, 'jastiperCompleteStop'])->name('jastiper.orders.stop.complete');
     Route::post('/jastiper/orders/{id}/update-status', [DashboardController::class, 'jastiperUpdateOrderStatus'])->name('jastiper.orders.update-status');
     Route::post('/jastiper/orders/{id}/complete', [DashboardController::class, 'jastiperCompleteOrder'])->name('jastiper.orders.complete');
@@ -164,6 +181,8 @@ Route::middleware('auth:jastiper')->group(function () {
     // ===== Profil & Riwayat Jastiper =====
     Route::get('/jastiper/history', [DashboardController::class, 'jastiperHistory'])->name('jastiper.history');
     Route::get('/jastiper/profile', [DashboardController::class, 'jastiperProfile'])->name('jastiper.profile');
+    Route::get('/jastiper/reviews', [DashboardController::class, 'jastiperReviews'])->name('jastiper.reviews');
+    Route::get('/jastiper/notifications/live', [DashboardController::class, 'jastiperLiveNotifications'])->name('jastiper.notifications.live');
 });
 
 // Admin Dashboard Routes
@@ -172,6 +191,7 @@ Route::middleware('auth:admin')->group(function () {
         return redirect()->route('admin.dashboard');
     });
     Route::get('/admin/dashboard', [DashboardController::class, 'adminDashboard'])->name('admin.dashboard');
+    Route::post('/admin/reset-transactions-and-balances', [\App\Http\Controllers\Admin\AdminDataResetController::class, 'resetTransactionsAndBalances'])->name('admin.reset-transactions');
     
     Route::get('/admin/verification', [DashboardController::class, 'adminVerification'])->name('admin.verification');
     // Admin endpoint for updating verification status (simulation/actual)
@@ -217,6 +237,7 @@ Route::middleware('auth:admin')->group(function () {
     ]);
 
     // ===== Manajemen Merchant dan Produk (Admin) =====
+    Route::get('admin/merchants/{merchant}/transactions', [\App\Http\Controllers\AdminMerchantController::class, 'transactions'])->name('admin.merchants.transactions');
     Route::resource('admin/merchants', \App\Http\Controllers\AdminMerchantController::class)->names([
         'index' => 'admin.merchants.index',
         'create' => 'admin.merchants.create',
@@ -238,8 +259,13 @@ Route::middleware('auth:admin')->group(function () {
 
     // ===== Daftar Pelanggan (Customer) & Mitra Jastiper (Admin) =====
     Route::get('/admin/customers/print', [\App\Http\Controllers\AdminCustomerController::class, 'print'])->name('admin.customers.print');
+    Route::get('/admin/customers/import-template', [\App\Http\Controllers\AdminCustomerController::class, 'downloadTemplate'])->name('admin.customers.import.template');
+    Route::post('/admin/customers/import', [\App\Http\Controllers\AdminCustomerController::class, 'importCsv'])->name('admin.customers.import');
     Route::get('/admin/customers', [\App\Http\Controllers\AdminCustomerController::class, 'index'])->name('admin.customers.index');
+
     Route::get('/admin/jastipers/print', [\App\Http\Controllers\AdminJastiperController::class, 'print'])->name('admin.jastipers.print');
+    Route::get('/admin/jastipers/import-template', [\App\Http\Controllers\AdminJastiperController::class, 'downloadTemplate'])->name('admin.jastipers.import.template');
+    Route::post('/admin/jastipers/import', [\App\Http\Controllers\AdminJastiperController::class, 'importCsv'])->name('admin.jastipers.import');
     Route::get('/admin/jastipers', [\App\Http\Controllers\AdminJastiperController::class, 'index'])->name('admin.jastipers.index');
 
     // ===== Tim & Monitor Customer Service (CS Management & Live Queue) =====
@@ -277,6 +303,8 @@ Route::prefix('merchant')->name('merchant.')->group(function () {
         Route::put('/profile', [\App\Http\Controllers\Merchant\MerchantDashboardController::class, 'updateProfile'])->name('profile.update');
 
         // Manajemen Produk Toko Mandiri
+        Route::get('/products/import-template', [\App\Http\Controllers\Merchant\MerchantProductController::class, 'downloadTemplate'])->name('products.import.template');
+        Route::post('/products/import', [\App\Http\Controllers\Merchant\MerchantProductController::class, 'importCsv'])->name('products.import');
         Route::get('/products', [\App\Http\Controllers\Merchant\MerchantProductController::class, 'index'])->name('products.index');
         Route::get('/products/create', [\App\Http\Controllers\Merchant\MerchantProductController::class, 'create'])->name('products.create');
         Route::post('/products', [\App\Http\Controllers\Merchant\MerchantProductController::class, 'store'])->name('products.store');

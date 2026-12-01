@@ -31,10 +31,12 @@ class TariffService
         'weight_sedang' => 10000,
         'weight_berat' => 25000,
 
-        // Platform & Transaksi
+        // Platform & Transaksi & Batas Waktu
         'platform_commission_percent' => 10,
         'merchant_markup_percent' => 10,
         'payment_deadline_minutes' => 60,
+        'order_processing_timeout_minutes' => 60,
+        'order_search_timeout_minutes' => 60,
         'min_topup_amount' => 10000,
 
         // Proteksi Asuransi Barang
@@ -170,7 +172,7 @@ class TariffService
         if (str_starts_with($key, 'weight_')) {
             return 'berat';
         }
-        if (in_array($key, ['platform_commission_percent', 'merchant_markup_percent', 'payment_deadline_minutes', 'min_topup_amount'])) {
+        if (in_array($key, ['platform_commission_percent', 'merchant_markup_percent', 'payment_deadline_minutes', 'order_processing_timeout_minutes', 'order_search_timeout_minutes', 'min_topup_amount'])) {
             return 'platform';
         }
         return 'tarif';

@@ -2,7 +2,7 @@
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
     <head>
         <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
         <meta name="csrf-token" content="{{ csrf_token() }}">
 
         <!-- Favicon -->
@@ -27,6 +27,8 @@
 
         <!-- Styles / Scripts -->
         @vite(['resources/css/app.css', 'resources/js/app.js'])
+        <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+        <script src="/js/receipt-image-sharer.js"></script>
         
         @livewireStyles
         
@@ -40,7 +42,7 @@
     <body class="bg-[#F8FAFC] text-slate-800 antialiased selection:bg-rose-600 selection:text-white flex flex-col min-h-screen">
 
         <!-- Header -->
-        @if(!request()->is('admin/*', 'admin', 'login', 'register', 'customer/cart', 'customer/cart/*', 'customer/orders/*', 'customer/support*'))
+        @if(!request()->is('admin/*', 'admin', 'login', 'register', 'customer/cart', 'customer/cart/*', 'customer/orders/*', 'customer/support*') && !(request()->is('syarat-ketentuan', 'kebijakan-privasi') && request('from') === 'login'))
             @include('layouts.header')
         @endif
 
@@ -75,14 +77,6 @@
                     <span>Keranjang</span>
                 </a>
 
-                <!-- Pesan Jastip (Middle) -->
-                <a href="{{ route('customer.orders.create') }}" class="flex flex-col items-center gap-1 text-[9px] font-bold {{ request()->is('customer/orders/create') ? 'text-rose-600' : 'text-slate-400 hover:text-slate-600' }} transition">
-                    <div class="w-10 h-10 -mt-5 bg-rose-600 text-white rounded-full flex items-center justify-center shadow-lg shadow-rose-600/35 border-4 border-white">
-                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
-                    </div>
-                    <span class="text-rose-600">Pesan</span>
-                </a>
-
                 <!-- Aktivitas -->
                 <a href="{{ route('customer.activity') }}" class="flex flex-col items-center gap-1 text-[9px] font-bold {{ request()->is('customer/activity') ? 'text-rose-600' : 'text-slate-400 hover:text-slate-600' }} transition">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path></svg>
@@ -96,7 +90,7 @@
                 </a>
 
             </div>
-        @elseif(request()->is('jastiper/*', 'jastiper'))
+        @elseif(request()->is('jastiper/*', 'jastiper') || Auth::guard('jastiper')->check())
             <div class="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-white/95 backdrop-blur-md border-t border-slate-200/80 shadow-[0_-4px_12px_rgba(0,0,0,0.03)] px-4 py-2 grid grid-cols-4 items-center">
                 
                 <!-- Beranda / Driver Portal -->
@@ -179,12 +173,18 @@
                 const container = document.getElementById('toast-container');
                 if (!container) { alert(message); return; }
 
+                const isSuccess = (success === true);
+                let safeMessage = String(message || '');
+                if (safeMessage.toLowerCase().includes('csrf') || safeMessage.toLowerCase().includes('token mismatch')) {
+                    safeMessage = 'Sesi Anda telah kedaluwarsa. Silakan muat ulang halaman.';
+                }
+
                 const toast = document.createElement('div');
                 toast.className = "pointer-events-auto bg-slate-900 text-white border-2 p-4 rounded-xl flex items-center gap-3 animate-toast-slide-in text-xs font-bold tracking-wide transform transition-all duration-300 shadow-xl"
-                    + (success ? " border-emerald-500 shadow-emerald-500/10" : " border-rose-500 shadow-rose-500/10");
+                    + (isSuccess ? " border-emerald-500 shadow-emerald-500/10" : " border-rose-500 shadow-rose-500/10");
                 toast.innerHTML = `
-                    <span class="text-base">${success ? '✅' : '⚠️'}</span>
-                    <div><p class="font-sans font-semibold text-slate-100 normal-case">${message}</p></div>
+                    <span class="text-base">${isSuccess ? '✅' : '⚠️'}</span>
+                    <div><p class="font-sans font-semibold text-slate-100 normal-case">${safeMessage}</p></div>
                 `;
                 container.appendChild(toast);
                 setTimeout(() => {
@@ -201,6 +201,16 @@
             @if(session('error'))
                 document.addEventListener('DOMContentLoaded', function() {
                     window.jastiperNotify(@json(session('error')), false);
+                });
+            @endif
+            @if(session('warning'))
+                document.addEventListener('DOMContentLoaded', function() {
+                    window.jastiperNotify(@json(session('warning')), false);
+                });
+            @endif
+            @if(session('info'))
+                document.addEventListener('DOMContentLoaded', function() {
+                    window.jastiperNotify(@json(session('info')), false);
                 });
             @endif
             @if(isset($errors) && $errors->any())
@@ -284,8 +294,138 @@
                 }
             })();
         </script>
+
+        <!-- Global Seamless AJAX Form Interceptor: Mencegah layar putih "Redirecting to..." -->
+        <script>
+            (function() {
+                function getFormAttr(formEl, attrName) {
+                    try {
+                        return HTMLFormElement.prototype.getAttribute.call(formEl, attrName);
+                    } catch (e) {
+                        return formEl && typeof formEl.getAttribute === 'function' ? formEl.getAttribute(attrName) : null;
+                    }
+                }
+
+                document.addEventListener('submit', async function(e) {
+                    const form = e.target;
+                    if (!form || form.tagName !== 'FORM') return;
+
+                    // Ambil method lewat getAttribute agar tidak tertimpa <input name="method">
+                    const method = (getFormAttr(form, 'method') || (typeof form.method === 'string' ? form.method : 'GET') || 'GET').toUpperCase();
+                    if (method !== 'POST') return;
+
+                    // Lewati jika eksplisit native, buka tab baru, atau sudah ditangani Livewire / Alpine prevent
+                    if (form.hasAttribute('data-native') || form.target === '_blank') return;
+                    if (form.getAttribute('x-on:submit.prevent') || form.getAttribute('@submit.prevent') || form.getAttribute('wire:submit')) return;
+
+                    // Cegah refresh / redirect layar putih bawaan browser
+                    e.preventDefault();
+                    e.stopPropagation();
+
+                    if (form.__isSubmittingAjax) return;
+                    form.__isSubmittingAjax = true;
+
+                    const submitBtn = form.querySelector('button[type="submit"]') || form.querySelector('input[type="submit"]');
+                    let originalHtml = '';
+                    if (submitBtn) {
+                        originalHtml = submitBtn.innerHTML;
+                        submitBtn.disabled = true;
+                        submitBtn.innerHTML = '<span class="inline-flex items-center gap-1.5 justify-center"><svg class="animate-spin h-3.5 w-3.5 text-current" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg><span>Memproses...</span></span>';
+                    }
+
+                    try {
+                        const formData = new FormData(form);
+                        // Ambil action URL secara aman dan pastikan tidak terkena shadowing <input name="action">
+                        let rawAction = '';
+                        if (typeof form.getAttribute === 'function') {
+                            const attrVal = form.getAttribute('action');
+                            if (typeof attrVal === 'string' && attrVal.trim() && !attrVal.includes('[object')) {
+                                rawAction = attrVal.trim();
+                            }
+                        }
+                        if (!rawAction) {
+                            try {
+                                const protoVal = HTMLFormElement.prototype.getAttribute.call(form, 'action');
+                                if (typeof protoVal === 'string' && protoVal.trim() && !protoVal.includes('[object')) {
+                                    rawAction = protoVal.trim();
+                                }
+                            } catch (err) {}
+                        }
+                        if (!rawAction && typeof form.action === 'string' && !form.action.includes('[object')) {
+                            rawAction = form.action.trim();
+                        }
+                        if (!rawAction || typeof rawAction !== 'string' || rawAction.includes('[object')) {
+                            rawAction = window.location.href;
+                        }
+
+                        const actionUrl = new URL(rawAction, window.location.href).href;
+
+                        const response = await fetch(actionUrl, {
+                            method: 'POST',
+                            body: formData,
+                            headers: {
+                                'X-Requested-With': 'XMLHttpRequest',
+                                'Accept': 'application/json'
+                            }
+                        });
+
+                        const data = await response.json().catch(() => null);
+
+                        const isSuccess = (response.ok || (response.status >= 200 && response.status < 400) || response.redirected) 
+                            && (!data || data.success !== false);
+
+                        if (isSuccess) {
+                            const msg = (data && data.message) ? data.message : 'Berhasil diproses!';
+                            if (typeof window.customerNotify === 'function') {
+                                window.customerNotify(msg, true);
+                            } else if (typeof window.jastiperNotify === 'function') {
+                                window.jastiperNotify(msg, true);
+                            }
+
+                            const targetUrl = (data && (data.redirect_url || data.redirect)) 
+                                || (response.redirected && response.url ? response.url : null) 
+                                || window.location.href;
+                            setTimeout(() => {
+                                window.location.replace(targetUrl);
+                            }, 400);
+                        } else {
+                            const errMsg = (data && data.message) ? data.message : 'Terjadi kendala saat memproses data.';
+                            if (typeof window.customerNotify === 'function') {
+                                window.customerNotify(errMsg, false);
+                            } else if (typeof window.jastiperNotify === 'function') {
+                                window.jastiperNotify(errMsg, false);
+                            } else {
+                                alert(errMsg);
+                            }
+                            if (data && (data.redirect_url || data.redirect)) {
+                                setTimeout(() => {
+                                    window.location.replace(data.redirect_url || data.redirect);
+                                }, 1200);
+                            }
+                            if (submitBtn) {
+                                submitBtn.disabled = false;
+                                submitBtn.innerHTML = originalHtml;
+                            }
+                            form.__isSubmittingAjax = false;
+                        }
+                    } catch (err) {
+                        if (typeof window.jastiperNotify === 'function') {
+                            window.jastiperNotify('Koneksi terputus. Silakan coba lagi.', false);
+                        } else if (typeof window.customerNotify === 'function') {
+                            window.customerNotify('Koneksi terputus. Silakan coba lagi.', false);
+                        }
+                        if (submitBtn) {
+                            submitBtn.disabled = false;
+                            submitBtn.innerHTML = originalHtml;
+                        }
+                        form.__isSubmittingAjax = false;
+                    }
+                });
+            })();
+        </script>
         @yield('scripts')
-        <!-- PWA Component -->
+        <!-- PWA Component & Push Notifications -->
         @include('components.pwa-install')
+        @include('components.pwa-push-notifications')
     </body>
 </html>

@@ -45,7 +45,7 @@ class ChatService
         string $message = '',
         ?string $attachmentPath = null
     ): Chat {
-        return Chat::create([
+        $chat = Chat::create([
             'order_id' => $order->id,
             'sender_role' => $senderRole,
             'sender_id' => $senderId,
@@ -54,6 +54,22 @@ class ChatService
             'attachment_path' => $attachmentPath,
             'is_read' => false,
         ]);
+
+        // Kirim Web Push Notification ke penerima (Customer atau Jastiper)
+        try {
+            $recipient = ($senderRole === 'customer') ? $order->jastiper : $order->customer;
+            $senderName = ($senderRole === 'customer')
+                ? ($order->customer?->name ?: 'Customer')
+                : ($order->jastiper?->name ?: 'Jastiper');
+
+            if ($recipient) {
+                app(\App\Services\WebPushService::class)->notifyNewChat($chat, $recipient, $senderName);
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('[WebPush] Error notifyNewChat: ' . $e->getMessage());
+        }
+
+        return $chat;
     }
 
     /**

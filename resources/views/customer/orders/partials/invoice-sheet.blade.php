@@ -17,7 +17,7 @@
 @endphp
 
 <!-- Official Invoice Document Sheet -->
-<div class="w-full max-w-3xl mx-auto bg-white rounded-3xl p-5 sm:p-10 shadow-xl border border-slate-200/80 print-shadow-none relative overflow-hidden text-slate-800">
+<div id="invoice-receipt-sheet" class="w-full max-w-3xl mx-auto bg-white rounded-3xl p-5 sm:p-10 shadow-xl border border-slate-200/80 print-shadow-none relative overflow-hidden text-slate-800">
     
     <!-- Watermark / Background Logo Accent -->
     <div class="absolute -right-16 -top-16 w-64 h-64 bg-rose-50 rounded-full blur-3xl opacity-60 pointer-events-none"></div>
@@ -73,8 +73,19 @@
 
         <!-- Detail Kurir & Pengiriman -->
         <div class="space-y-1 bg-slate-50 p-4 rounded-2xl border border-slate-100">
+            @php
+                $acceptedOffer = $order->relationLoaded('offers') 
+                    ? $order->offers->firstWhere('status', 'accepted')
+                    : $order->offers()->where('status', 'accepted')->with('jastiper')->first();
+
+                $resolvedJastiperName = $order->jastiper?->name
+                    ?: $acceptedOffer?->jastiper?->name
+                    ?: ($order->relationLoaded('offers') ? $order->offers->first()?->jastiper?->name : null)
+                    ?: $order->offers()->with('jastiper')->latest()->first()?->jastiper?->name
+                    ?: 'Mitra Kurir JastipKuy';
+            @endphp
             <p class="text-[10px] font-black uppercase tracking-wider text-slate-400">INFO EKSEKUSI & KURIR JASTIPER:</p>
-            <p class="text-sm font-black text-slate-900">{{ $order->jastiper->name ?? 'Mitra Kurir JastipKuy' }}</p>
+            <p class="text-sm font-black text-slate-900">{{ $resolvedJastiperName }}</p>
             <p class="text-slate-600">Plat Kendaraan: <strong class="text-slate-800">{{ $order->jastiper->vehicle_plate ?? '-' }}</strong></p>
             <p class="text-slate-600">Kontak Kurir: <strong>{{ $order->jastiper->phone_number ?? '-' }}</strong></p>
             <div class="pt-2 mt-2 border-t border-slate-200">
@@ -135,6 +146,8 @@
                     @php
                         $unitPrice = $it->actual_price ?: $it->estimated_price ?: 0;
                         $rowTotal = $unitPrice * ($it->quantity ?: 1);
+                        $invFareBreakdown = $order->getItemDeliveryFareBreakdown();
+                        $itFare = $invFareBreakdown[$it->id]['fare'] ?? 0;
                     @endphp
                     <tr class="hover:bg-slate-50">
                         <td class="py-3 px-3 text-center text-slate-400 font-bold">{{ $idx + 1 }}</td>
@@ -147,6 +160,9 @@
                             @endif
                             @if($it->notes)
                                 <p class="text-[10px] text-amber-700 italic">Catatan: "{{ $it->notes }}"</p>
+                            @endif
+                            @if($itFare > 0)
+                                <p class="text-[9.5px] font-bold text-rose-600 mt-0.5">🚚 Porsi Ongkir: Rp{{ number_format($itFare, 0, ',', '.') }}</p>
                             @endif
                         </td>
                         <td class="py-3 px-3 text-center font-bold text-slate-800">{{ $it->quantity ?: 1 }}</td>

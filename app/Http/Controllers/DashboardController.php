@@ -13,15 +13,104 @@ use App\Services\WhatsAppService;
 use App\Services\OrderDealService;
 use App\Services\OrderCompletionService;
 use App\Services\ChatService;
+use App\Services\IndonesiaLocationService;
 use App\Models\Komisi;
 use App\Models\Promo;
 
 class DashboardController extends Controller
 {
     /**
+     * Deteksi kota aktual customer dari GPS query/session, teks lokasi session, atau order terakhir.
+     */
+    protected function resolveCustomerCity(Request $request, $customer = null): ?string
+    {
+        if ($request->filled('lat') && $request->filled('lng') && ((float) $request->input('lat') != 0.0 || (float) $request->input('lng') != 0.0)) {
+            $lat = (float) $request->input('lat');
+            $lng = (float) $request->input('lng');
+            session([
+                'customer_lat' => $lat,
+                'customer_lng' => $lng,
+            ]);
+            $detected = IndonesiaLocationService::detectLocationFromCoordinates($lat, $lng);
+            if ($detected && !empty($detected['city'])) {
+                if (!session('customer_location') || !session('customer_location_manual')) {
+                    session(['customer_location' => $detected['label']]);
+                }
+                return $detected['city'];
+            }
+        }
+
+        if (session('customer_lat') && session('customer_lng')) {
+            $detected = IndonesiaLocationService::detectLocationFromCoordinates((float) session('customer_lat'), (float) session('customer_lng'));
+            if ($detected && !empty($detected['city'])) {
+                return $detected['city'];
+            }
+        }
+
+        if (session('customer_location')) {
+            $fromSessionText = IndonesiaLocationService::detectCityFromText((string) session('customer_location'));
+            if ($fromSessionText) {
+                return $fromSessionText;
+            }
+        }
+
+        if ($customer) {
+            $lastOrder = Order::where('customer_id', $customer->id)
+                ->latest()
+                ->first();
+            if ($lastOrder) {
+                if ($lastOrder->destination_lat && $lastOrder->destination_lng) {
+                    $detected = IndonesiaLocationService::detectLocationFromCoordinates((float) $lastOrder->destination_lat, (float) $lastOrder->destination_lng);
+                    if ($detected && !empty($detected['city'])) {
+                        return $detected['city'];
+                    }
+                }
+                if ($lastOrder->destination_address) {
+                    $fromAddr = IndonesiaLocationService::detectCityFromText($lastOrder->destination_address);
+                    if ($fromAddr) {
+                        return $fromAddr;
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Ambil daftar jastiper yang sedang check-in aktif dalam 1 kota yang sama dengan customer.
+     */
+    protected function getSameCityCheckinJastipers(Request $request, $customer = null, ?int $limit = null)
+    {
+        $customerCity = $this->resolveCustomerCity($request, $customer);
+
+        $list = Jastiper::whereNotNull('checkin_location')
+            ->where('is_available', true)
+            ->where('work_status', '!=', Jastiper::STATUS_OFFLINE)
+            ->where('verification_status', 'approved')
+            ->with(['badge', 'wilayah'])
+            ->latest('checked_in_at')
+            ->get();
+
+        if ($customerCity) {
+            $targetCityLower = strtolower(trim($customerCity));
+            $list = $list->filter(function ($j) use ($targetCityLower) {
+                $jCity = $j->resolveCheckinCity();
+                return $jCity && strtolower(trim($jCity)) === $targetCityLower;
+            })->values();
+        }
+
+        if ($limit !== null) {
+            $list = $list->take($limit)->values();
+        }
+
+        return $list;
+    }
+
+    /**
      * Dashboard untuk Customer.
      */
-    public function customerDashboard()
+    public function customerDashboard(Request $request)
     {
         $customer = Auth::guard('customer')->user();
 
@@ -38,13 +127,8 @@ class DashboardController extends Controller
 
         $promos = Promo::where('is_active', true)->latest()->get();
 
-        // Ambil jastiper yang sedang aktif check-in di lokasi belanja
-        $checkinJastipers = Jastiper::whereNotNull('checkin_location')
-            ->where('is_available', true)
-            ->where('verification_status', 'approved')
-            ->with('badge')
-            ->latest('checked_in_at')
-            ->get();
+        // Ambil jastiper yang sedang aktif check-in di 1 kota yang sama dengan customer
+        $checkinJastipers = $this->getSameCityCheckinJastipers($request, $customer);
 
         $balance = $customer->wallet ? $customer->wallet->balance : 0;
 
@@ -100,10 +184,19 @@ class DashboardController extends Controller
             ])
             ->firstOrFail();
 
+        // Cek apakah order pencarian telah expired (> 1 jam) atau jastiper tidak update status (> 1 jam)
+        $expirationService = app(\App\Services\OrderExpirationService::class);
+        if ($expirationService->expireIfSearchingTimeout($order) || $expirationService->expireIfProcessingTimeout($order)) {
+            $order->refresh();
+        }
+
+        $searchRemainingSeconds = $expirationService->calculateRemainingSearchSeconds($order);
+        $searchRemainingMinutes = (int) ceil($searchRemainingSeconds / 60);
+
         $latestPayment = $order->payments->first();
         $timelineLogs = \App\Models\ActivityLog::where('order_id', $order->id)->orderBy('created_at', 'asc')->get();
 
-        return view('customer.orders.show', compact('customer', 'order', 'latestPayment', 'timelineLogs'));
+        return view('customer.orders.show', compact('customer', 'order', 'latestPayment', 'timelineLogs', 'searchRemainingMinutes', 'searchRemainingSeconds'));
     }
 
     /**
@@ -118,6 +211,7 @@ class DashboardController extends Controller
             ->with([
                 'customer.wallet',
                 'jastiper.badge',
+                'offers.jastiper',
                 'orderItems.product.merchant',
                 'orderItems.priceAdjustment',
                 'priceAdjustments',
@@ -143,6 +237,7 @@ class DashboardController extends Controller
             ->with([
                 'customer.wallet',
                 'jastiper.badge',
+                'offers.jastiper',
                 'orderItems.product.merchant',
                 'orderItems.priceAdjustment',
                 'priceAdjustments',
@@ -458,10 +553,19 @@ class DashboardController extends Controller
     public function jastiperDashboard()
     {
         $jastiper = Auth::guard('jastiper')->user();
+
+        // Otomatis cek dan matikan check-in jika posisi jastiper sudah keluar dari wilayah kecamatan check-in
+        $geofence = $jastiper->checkAndEnforceCheckinGeofence();
+        if ($geofence['auto_checked_out']) {
+            session()->flash('warning', $geofence['message']);
+        }
+
         // Otomatis sinkronkan wilayah jika koordinat jastiper berada di wilayah terdekat yang berbeda
         $jastiper->syncWilayahFromCoordinates();
         // Load relation wilayah to display location
         $jastiper->load(['wilayah', 'latestVerification']);
+
+        app(\App\Services\OrderExpirationService::class)->autoCompleteDeliveredOrders();
 
         // Ambil direct orders khusus untuk Jastiper ini yang belum direspons
         $directOrders = \App\Models\Order::where('status', 'menunggu_tawaran')
@@ -471,7 +575,7 @@ class DashboardController extends Controller
             ->get();
 
         $activeOrders = \App\Models\Order::where('jastiper_id', $jastiper->id)
-            ->whereIn('status', ['deal', 'diproses', 'barang_diambil', 'sedang_diantar', 'tiba_tujuan'])
+            ->whereIn('status', ['menunggu_pembayaran', 'deal', 'diproses', 'barang_diambil', 'sedang_diantar', 'tiba_tujuan'])
             ->with(['customer', 'merchant', 'items.product.merchant', 'addons'])
             ->latest()
             ->get();
@@ -508,6 +612,7 @@ class DashboardController extends Controller
         });
 
         $todayEarnings = (clone $komisiBaseQuery)->whereDate('created_at', now()->toDateString())->sum('net_amount');
+        $weekEarnings = (clone $komisiBaseQuery)->whereBetween('created_at', [now()->startOfWeek(), now()->endOfWeek()])->sum('net_amount');
         $monthEarnings = (clone $komisiBaseQuery)->whereYear('created_at', now()->year)->whereMonth('created_at', now()->month)->sum('net_amount');
 
         $totalOrdersCount = Order::where('jastiper_id', $jastiper->id)
@@ -534,6 +639,7 @@ class DashboardController extends Controller
             'disputedOrders',
             'pastOrders',
             'todayEarnings',
+            'weekEarnings',
             'monthEarnings',
             'completionRate',
             'ratingAvg'
@@ -600,6 +706,31 @@ class DashboardController extends Controller
             'jastiper',
             'completedOrdersCount',
             'completionRate',
+            'ratingAvg'
+        ));
+    }
+
+    /**
+     * Halaman Riwayat Penilaian & Ulasan Jastiper dari Customer.
+     */
+    public function jastiperReviews(Request $request)
+    {
+        $jastiper = Auth::guard('jastiper')->user();
+
+        $ratings = \App\Models\Rating::where('jastiper_id', $jastiper->id)
+            ->with(['customer', 'order.merchant'])
+            ->latest()
+            ->paginate(15)
+            ->withQueryString();
+
+        $totalReviews = \App\Models\Rating::where('jastiper_id', $jastiper->id)->count();
+        $ratingAvg = \App\Models\Rating::where('jastiper_id', $jastiper->id)->avg('rating');
+        $ratingAvg = $ratingAvg ? round((float) $ratingAvg, 1) : null;
+
+        return view('jastiper.reviews', compact(
+            'jastiper',
+            'ratings',
+            'totalReviews',
             'ratingAvg'
         ));
     }
@@ -675,30 +806,83 @@ class DashboardController extends Controller
      */
     public function adminDashboard(Request $request)
     {
-        // 1. Date filter (default: today)
-        $dateFilter = $request->query('date_range', 'today'); // 'today', 'yesterday', 'this_week', 'this_month', 'all'
+        // 1. Filter Hari / Waktu Dashboard (Mendukung preset, kustom input N hari, tanggal kustom, & backward compatibility date_range)
+        $days = (string) $request->query('days', $request->query('date_range', 'today'));
         $startDate = null;
-        $endDate = null;
+        $endDate = now()->endOfDay();
+        $daysLabel = 'Hari Ini (' . now()->translatedFormat('d M Y') . ')';
 
-        $now = now();
-        if ($dateFilter === 'yesterday') {
-            $startDate = now()->yesterday()->startOfDay();
-            $endDate = now()->yesterday()->endOfDay();
-        } elseif ($dateFilter === 'this_week') {
-            $startDate = now()->startOfWeek();
-            $endDate = now()->endOfWeek();
-        } elseif ($dateFilter === 'this_month') {
-            $startDate = now()->startOfMonth();
-            $endDate = now()->endOfMonth();
-        } elseif ($dateFilter === 'all') {
-            $startDate = null;
-            $endDate = null;
-        } else {
-            // Default 'today'
-            $dateFilter = 'today';
+        if ($days === '1' || $days === 'today') {
             $startDate = now()->startOfDay();
             $endDate = now()->endOfDay();
+            $daysLabel = 'Hari Ini (' . now()->translatedFormat('d M Y') . ')';
+            $days = 'today';
+        } elseif ($days === 'yesterday') {
+            $startDate = now()->yesterday()->startOfDay();
+            $endDate = now()->yesterday()->endOfDay();
+            $daysLabel = 'Kemarin (' . $startDate->translatedFormat('d M Y') . ')';
+            $days = 'yesterday';
+        } elseif ($days === 'this_week' || $days === 'week') {
+            $startDate = now()->startOfWeek();
+            $endDate = now()->endOfWeek();
+            $daysLabel = 'Minggu Ini (' . $startDate->translatedFormat('d M') . ' - ' . $endDate->translatedFormat('d M Y') . ')';
+            $days = 'this_week';
+        } elseif ($days === '3') {
+            $startDate = now()->subDays(3)->startOfDay();
+            $daysLabel = '3 Hari Terakhir';
+        } elseif ($days === '7') {
+            $startDate = now()->subDays(7)->startOfDay();
+            $daysLabel = '7 Hari Terakhir';
+        } elseif ($days === '14') {
+            $startDate = now()->subDays(14)->startOfDay();
+            $daysLabel = '14 Hari Terakhir';
+        } elseif ($days === 'this_month' || $days === 'month') {
+            $startDate = now()->startOfMonth();
+            $endDate = now()->endOfMonth();
+            $daysLabel = 'Bulan Ini (' . $startDate->translatedFormat('F Y') . ')';
+            $days = 'this_month';
+        } elseif ($days === '30') {
+            $startDate = now()->subDays(30)->startOfDay();
+            $daysLabel = '30 Hari Terakhir';
+        } elseif ($days === '60') {
+            $startDate = now()->subDays(60)->startOfDay();
+            $daysLabel = '60 Hari Terakhir';
+        } elseif ($days === '90') {
+            $startDate = now()->subDays(90)->startOfDay();
+            $daysLabel = '90 Hari Terakhir';
+        } elseif ($days === 'all') {
+            $startDate = null;
+            $endDate = null;
+            $daysLabel = 'Semua Riwayat (All-Time)';
+        } elseif (is_numeric($days) && (int)$days > 0) {
+            $intDays = (int)$days;
+            $startDate = now()->subDays($intDays)->startOfDay();
+            $endDate = now()->endOfDay();
+            $daysLabel = "{$intDays} Hari Terakhir";
+            $days = (string)$intDays;
+        } else {
+            // Default: today
+            $days = 'today';
+            $startDate = now()->startOfDay();
+            $endDate = now()->endOfDay();
+            $daysLabel = 'Hari Ini (' . now()->translatedFormat('d M Y') . ')';
         }
+
+        // Custom direct date range support if provided
+        if ($request->filled('start_date') && $request->filled('end_date')) {
+            try {
+                $startDate = \Carbon\Carbon::parse($request->start_date)->startOfDay();
+                $endDate = \Carbon\Carbon::parse($request->end_date)->endOfDay();
+                $daysLabel = $startDate->translatedFormat('d M Y') . ' - ' . $endDate->translatedFormat('d M Y');
+                $days = 'custom';
+            } catch (\Throwable $e) {
+                // Fallback to $days
+            }
+        }
+
+        // Backward compatibility
+        $dateFilter = $days;
+        $dateFilterLabel = $daysLabel;
 
         // Base order query with date filter
         $orderQuery = \App\Models\Order::query();
@@ -737,6 +921,37 @@ class DashboardController extends Controller
         $totalOnlineTersedia = $activeDriversList->where('work_status', 'tersedia')->count();
         $totalOnlineStandby = $activeDriversList->where('work_status', 'standby')->count();
 
+        // 2b. Active Customers Analytics (Customer yang sedang aktif / login, dan status belanja vs on aja)
+        $activeCustomersQuery = \App\Models\Customer::where(function ($q) {
+            $q->where('is_online', true)
+              ->orWhere('last_active_at', '>=', now()->subHours(4))
+              ->orWhereHas('orders', function ($oq) {
+                  $oq->whereNotIn('status', ['selesai', 'dibatalkan', 'bermasalah']);
+              })
+              ->orWhereHas('cart.cartItems');
+        })
+        ->with([
+            'wallet',
+            'cart.cartItems.product',
+            'orders' => function ($oq) {
+                $oq->whereNotIn('status', ['selesai', 'dibatalkan', 'bermasalah'])->latest('created_at');
+            }
+        ])
+        ->withCount([
+            'orders as active_orders_count' => function ($oq) {
+                $oq->whereNotIn('status', ['selesai', 'dibatalkan', 'bermasalah']);
+            }
+        ])
+        ->orderByDesc('last_active_at')
+        ->orderByDesc('id');
+
+        $activeCustomersList = $activeCustomersQuery->get();
+        $totalActiveCustomersCount = $activeCustomersList->count();
+        $totalCustomersShopping = $activeCustomersList->filter(function ($c) {
+            return $c->active_orders_count > 0 || ($c->cart && $c->cart->cartItems && $c->cart->cartItems->isNotEmpty());
+        })->count();
+        $totalCustomersOnlineOnly = max(0, $totalActiveCustomersCount - $totalCustomersShopping);
+
         // 3. Service / Category breakdown
         $serviceBreakdownRaw = (clone $orderQuery)
             ->select('category', DB::raw('count(*) as count'), DB::raw('SUM(COALESCE(agreed_fare, estimated_fare)) as total_val'))
@@ -768,11 +983,12 @@ class DashboardController extends Controller
         usort($serviceBreakdown, fn($a, $b) => $b['count'] <=> $a['count']);
         $topService = $serviceBreakdown[0] ?? null;
 
-        // 4. Financial Analytics (Kas Masuk, Kas Keluar/Pengeluaran termasuk Refund, Keuntungan Bersih)
+        // 4. Financial Analytics (Kas Masuk, Kas Keluar/Pengeluaran termasuk Refund & Klaim Asuransi, Keuntungan Bersih)
         $paymentInQuery = \App\Models\Payment::where('status', 'lunas');
         $topupInQuery = \App\Models\Topup::where('status', 'berhasil');
         $withdrawOutQuery = \App\Models\WithdrawRequest::whereIn('status', ['disetujui', 'approved']);
         $refundQuery = \App\Models\WalletTransaction::where('source', 'like', 'refund%');
+        $insuranceClaimQuery = \App\Models\WalletTransaction::where('source', 'asuransi_klaim');
         $komisiQuery = \App\Models\Komisi::query();
 
         if ($startDate && $endDate) {
@@ -780,6 +996,7 @@ class DashboardController extends Controller
             $topupInQuery->whereBetween('created_at', [$startDate, $endDate]);
             $withdrawOutQuery->whereBetween('processed_at', [$startDate, $endDate]);
             $refundQuery->whereBetween('created_at', [$startDate, $endDate]);
+            $insuranceClaimQuery->whereBetween('created_at', [$startDate, $endDate]);
             $komisiQuery->whereBetween('created_at', [$startDate, $endDate]);
         }
 
@@ -788,24 +1005,31 @@ class DashboardController extends Controller
         $cashInTopups = (float) $topupInQuery->sum('amount');
         $totalCashIn = $cashInPayments + $cashInTopups;
 
-        // 4b. Kas Keluar (Pengeluaran: Withdraw Jastiper + Refund Customer)
+        // 4b. Kas Keluar (Pengeluaran: Withdraw Jastiper + Refund Customer + Pencairan Klaim Asuransi)
         $cashOutWithdraws = (float) $withdrawOutQuery->sum('amount');
         $withdrawCount = (int) $withdrawOutQuery->count();
         $totalRefund = (float) $refundQuery->sum('amount');
         $refundCount = (int) $refundQuery->count();
-        $totalCashOut = $cashOutWithdraws + $totalRefund;
+        $totalInsuranceClaim = (float) $insuranceClaimQuery->sum('amount');
+        $insuranceClaimCount = (int) $insuranceClaimQuery->count();
+        $totalCashOut = $cashOutWithdraws + $totalRefund + $totalInsuranceClaim;
 
         // 4c. Keuntungan Bersih Platform (Laba Komisi Aplikasi + Margin Markup Toko)
         $platformCommissionEarned = (float) $komisiQuery->sum('commission_amount');
         $grossOrderFare = (float) $komisiQuery->sum('gross_amount');
-        $itemMarkupProfit = (float) (clone $orderQuery)->where('status', 'selesai')->sum('merchant_markup_profit');
+        $markupOrderQuery = \App\Models\Order::where('status', 'selesai')->where('merchant_markup_profit', '>', 0);
+        if ($startDate && $endDate) {
+            $markupOrderQuery->whereBetween('updated_at', [$startDate, $endDate]);
+        }
+        $itemMarkupProfit = (float) $markupOrderQuery->sum('merchant_markup_profit');
         $totalPlatformProfit = $platformCommissionEarned + $itemMarkupProfit;
         $netCashFlow = $totalCashIn - $totalCashOut;
 
-        // 4d. Dana Mengendap (Escrow Titipan Saldo User)
+        // 4d. Dana Mengendap (Escrow Titipan Saldo Customer, Jastiper & Merchant)
         $customerEscrowBalance = (float) \App\Models\Wallet::where('owner_role', 'customer')->sum('balance');
         $jastiperPendingBalance = (float) \App\Models\Wallet::where('owner_role', 'jastiper')->sum('balance');
-        $totalEscrowBalance = $customerEscrowBalance + $jastiperPendingBalance;
+        $merchantEscrowBalance = (float) \App\Models\Wallet::where('owner_role', 'merchant')->sum('balance');
+        $totalEscrowBalance = $customerEscrowBalance + $jastiperPendingBalance + $merchantEscrowBalance;
 
         // 5. Hourly Orders Distribution (for Today chart)
         $hourlyDistribution = array_fill(0, 24, 0);
@@ -817,9 +1041,13 @@ class DashboardController extends Controller
             }
         }
 
-        // 6. Interactive Orders Table with Search & Status Filter
-        $tableQuery = \App\Models\Order::with(['customer', 'jastiper', 'wilayah', 'reports'])
+        // 6. Interactive Orders Table with Date Filter, Search & Status Filter
+        $tableQuery = \App\Models\Order::with(['customer', 'jastiper', 'wilayah', 'reports', 'payments'])
             ->latest();
+
+        if ($startDate && $endDate) {
+            $tableQuery->whereBetween('created_at', [$startDate, $endDate]);
+        }
 
         if ($request->filled('status_filter') && $request->status_filter !== 'all') {
             if ($request->status_filter === 'aktif') {
@@ -848,7 +1076,7 @@ class DashboardController extends Controller
             });
         }
 
-        $latestOrders = $tableQuery->paginate(15)->appends($request->query());
+        $latestOrders = $tableQuery->paginate(10)->appends($request->query());
 
         // 7. Master Data Mutasi Keseluruhan (Ringkasan Eksekutif Cepat)
         $mutationTotalCount = \App\Models\WalletTransaction::count();
@@ -860,7 +1088,10 @@ class DashboardController extends Controller
         $insurancePool = app(\App\Services\InsuranceService::class)->getPoolSummary($startDate, $endDate);
 
         return view('admin.dashboard', compact(
+            'days',
+            'daysLabel',
             'dateFilter',
+            'dateFilterLabel',
             'totalOrdersFiltered',
             'activeOrdersCount',
             'completedOrdersCount',
@@ -872,6 +1103,10 @@ class DashboardController extends Controller
             'totalActiveDriversCount',
             'totalOnlineTersedia',
             'totalOnlineStandby',
+            'activeCustomersList',
+            'totalActiveCustomersCount',
+            'totalCustomersShopping',
+            'totalCustomersOnlineOnly',
             'serviceBreakdown',
             'topService',
             'totalCashIn',
@@ -882,6 +1117,8 @@ class DashboardController extends Controller
             'withdrawCount',
             'totalRefund',
             'refundCount',
+            'totalInsuranceClaim',
+            'insuranceClaimCount',
             'platformCommissionEarned',
             'itemMarkupProfit',
             'totalPlatformProfit',
@@ -889,6 +1126,7 @@ class DashboardController extends Controller
             'netCashFlow',
             'customerEscrowBalance',
             'jastiperPendingBalance',
+            'merchantEscrowBalance',
             'totalEscrowBalance',
             'hourlyDistribution',
             'latestOrders',
@@ -911,16 +1149,12 @@ class DashboardController extends Controller
     /**
      * Halaman Booking Favorit & Lihat Checkin List untuk Customer.
      */
-    public function customerBookingView()
+    public function customerBookingView(Request $request)
     {
         $customer = Auth::guard('customer')->user();
 
-        // Ambil jastiper yang sedang check-in aktif dan online (is_available = true)
-        $checkinJastipers = \App\Models\Jastiper::whereNotNull('checkin_location')
-            ->where('is_available', true)
-            ->where('verification_status', 'approved')
-            ->with('badge')
-            ->get();
+        // Ambil jastiper yang sedang check-in aktif dalam 1 kota yang sama
+        $checkinJastipers = $this->getSameCityCheckinJastipers($request, $customer);
 
         // Ambil jastiper favorit milik customer
         $favoriteJastipers = $customer->favorites()->with('badge')->get();
@@ -990,10 +1224,16 @@ class DashboardController extends Controller
     {
         $jastiper = Auth::guard('jastiper')->user();
 
+        $action = $request->input('action') ?? $request->input('checkin_action');
+        $request->merge(['action' => $action]);
+
         $request->validate([
             'action' => 'required|in:checkin,checkout',
-            'location_name_select' => 'required_if:action,checkin|nullable|string|max:255',
-            'location_name_custom' => 'required_if:location_name_select,custom|nullable|string|max:255',
+            'location_name_select' => 'nullable|string|max:255',
+            'location_name_custom' => 'nullable|string|max:255',
+            'radius_km' => 'nullable|numeric|min:0.5|max:50',
+            'lat' => 'nullable|numeric',
+            'lng' => 'nullable|numeric',
         ]);
 
         if ($request->action === 'checkout') {
@@ -1004,80 +1244,222 @@ class DashboardController extends Controller
             ]);
             $msg = 'Anda berhasil check-out. Status ketersediaan Anda diatur ke Siap Menerima Order.';
         } else {
-            $locationName = $request->location_name_select === 'custom'
-                ? $request->location_name_custom
-                : $request->location_name_select;
+            // Tentukan koordinat lat & lng dari GPS device atau koordinat tersimpan
+            $lat = null;
+            $lng = null;
+
+            if ($request->filled('lat') && $request->filled('lng') && (float) $request->input('lat') != 0 && (float) $request->input('lng') != 0) {
+                $lat = (float) $request->input('lat');
+                $lng = (float) $request->input('lng');
+            } elseif ($jastiper->current_lat && $jastiper->current_lng) {
+                $lat = (float) $jastiper->current_lat;
+                $lng = (float) $jastiper->current_lng;
+            } elseif ($jastiper->wilayah?->center_coordinates) {
+                $lat = (float) ($jastiper->wilayah->center_coordinates['lat'] ?? -7.4478);
+                $lng = (float) ($jastiper->wilayah->center_coordinates['lng'] ?? 112.7183);
+            } else {
+                // Default fallback: Sidoarjo
+                $lat = -7.4478;
+                $lng = 112.7183;
+            }
+
+            // Daftar koordinat pusat kecamatan lokal
+            $kecamatans = \App\Models\Jastiper::$kecamatanCoordinates;
+            $detectedCity = null;
+
+            // Jika lokasi dikirim secara eksplisit (misal dari form/test lama)
+            if ($request->filled('location_name_select')) {
+                $locationName = $request->location_name_select === 'custom'
+                    ? $request->location_name_custom
+                    : $request->location_name_select;
+
+                // Sinkronisasi koordinat jika memilih preset atau nama kota Indonesia
+                $locLower = strtolower($locationName);
+                $matchedPreset = false;
+                foreach ($kecamatans as $kName => $kCoords) {
+                    if (str_contains($locLower, strtolower($kName)) || str_contains($locLower, str_replace('kecamatan ', '', strtolower($kName)))) {
+                        $lat = $kCoords[0];
+                        $lng = $kCoords[1];
+                        $matchedPreset = true;
+                        break;
+                    }
+                }
+                if (str_contains($locLower, 'lippo plaza')) {
+                    $lat = -7.4478; $lng = 112.7183;
+                    $detectedCity = 'Sidoarjo';
+                    $matchedPreset = true;
+                } elseif (str_contains($locLower, 'tunjungan plaza')) {
+                    $lat = -7.2625; $lng = 112.7380;
+                    $detectedCity = 'Surabaya';
+                    $matchedPreset = true;
+                }
+
+                $detectedCity = $detectedCity ?: \App\Models\Jastiper::detectCityFromText($locationName);
+                if (!$matchedPreset && $detectedCity && (!$request->filled('lat') || !$request->filled('lng'))) {
+                    $cityCoords = \App\Services\IndonesiaLocationService::getCityCoordinates($detectedCity);
+                    if ($cityCoords) {
+                        $lat = $cityCoords[0];
+                        $lng = $cityCoords[1];
+                    }
+                }
+            } else {
+                // DETEKSI OTOMATIS SE-INDONESIA: Deteksi kecamatan / kota berdasarkan posisi GPS ($lat, $lng)
+                $detected = \App\Services\IndonesiaLocationService::detectLocationFromCoordinates($lat, $lng);
+
+                if ($detected) {
+                    $detectedCity = $detected['city'] ?? null;
+                    if (!empty($detected['kecamatan']) && isset($kecamatans[$detected['kecamatan']])) {
+                        $locationName = $detected['kecamatan'];
+                    } else {
+                        $locationName = $detected['label'] ?: ($detectedCity ?: 'Lokasi Terdeteksi');
+                    }
+                } else {
+                    $locationName = 'Lokasi GPS (' . round($lat, 3) . ', ' . round($lng, 3) . ')';
+                }
+            }
+
+            $radiusKm = (float) $request->input('radius_km', 5.0);
+            if ($radiusKm <= 0) {
+                $radiusKm = 5.0;
+            }
 
             $updateData = [
                 'checkin_location' => $locationName,
+                'current_lat' => $lat,
+                'current_lng' => $lng,
+                'radius_km' => $radiusKm,
                 'checked_in_at' => now(),
                 'is_available' => true,
             ];
 
-            // Jika koordinat dikirim via input lat/lng atau GPS
-            if ($request->filled('lat') && $request->filled('lng')) {
-                $updateData['current_lat'] = (float) $request->input('lat');
-                $updateData['current_lng'] = (float) $request->input('lng');
-            } else {
-                // Resolusi koordinat cerdas agar peta Jastiper & radar Customer langsung berpindah
-                $locLower = strtolower($locationName);
-                $knownCoords = [
-                    'mie gacoan lowokwaru' => [-7.9445, 112.6180],
-                    'starbucks ijen' => [-7.9735, 112.6230],
-                    'matos' => [-7.9570, 112.6185],
-                    'malang town square' => [-7.9570, 112.6185],
-                    'pasar besar malang' => [-7.9865, 112.6325],
-                    'bakso bakar pak man' => [-7.9620, 112.6280],
-                    'lippo plaza' => [-7.4478, 112.7183],
-                    'alun-alun sidoarjo' => [-7.4528, 112.7175],
-                    'tunjungan plaza' => [-7.2625, 112.7380],
-                ];
-
-                $matched = false;
-                foreach ($knownCoords as $k => $c) {
-                    if (str_contains($locLower, $k)) {
-                        $updateData['current_lat'] = $c[0];
-                        $updateData['current_lng'] = $c[1];
-                        $matched = true;
-                        break;
-                    }
-                }
-
-                if (!$matched) {
-                    if (str_contains($locLower, 'wiyung')) {
-                        $updateData['current_lat'] = -7.3110;
-                        $updateData['current_lng'] = 112.6980;
-                    } elseif (str_contains($locLower, 'wonoayu')) {
-                        $updateData['current_lat'] = -7.4345;
-                        $updateData['current_lng'] = 112.6178;
-                    } elseif (str_contains($locLower, 'sedengan') || str_contains($locLower, 'krian')) {
-                        $updateData['current_lat'] = -7.4120;
-                        $updateData['current_lng'] = 112.5830;
-                    } elseif (str_contains($locLower, 'sidoarjo')) {
-                        $updateData['current_lat'] = -7.4478;
-                        $updateData['current_lng'] = 112.7183;
-                    } elseif (str_contains($locLower, 'rungkut')) {
-                        $updateData['current_lat'] = -7.3180;
-                        $updateData['current_lng'] = 112.7820;
-                    } elseif (str_contains($locLower, 'surabaya')) {
-                        $updateData['current_lat'] = -7.2575;
-                        $updateData['current_lng'] = 112.7521;
-                    }
-                }
-            }
-
-            if (!empty($updateData['current_lat']) && !empty($updateData['current_lng'])) {
-                $nearestWilayah = \App\Models\Wilayah::findNearest((float) $updateData['current_lat'], (float) $updateData['current_lng']);
-                if ($nearestWilayah) {
-                    $updateData['wilayah_id'] = $nearestWilayah->id;
-                }
+            $nearestWilayah = \App\Models\Wilayah::resolveForLocation($lat, $lng, $detectedCity);
+            if ($nearestWilayah) {
+                $updateData['wilayah_id'] = $nearestWilayah->id;
             }
 
             $jastiper->update($updateData);
-            $msg = "Anda berhasil check-in di {$locationName}! Posisi Anda di peta telah diperbarui dan Customer kini dapat membooking Anda secara langsung.";
+            $msg = "Check-in berhasil! Anda terdeteksi berada di {$locationName} dengan radius jangkauan ~" . number_format($radiusKm, 1) . " km.";
+        }
+
+        if ($request->wantsJson() || $request->ajax()) {
+            return response()->json([
+                'success' => true,
+                'message' => $msg,
+                'action' => $request->action,
+                'checkin_location' => $jastiper->checkin_location,
+                'checked_in_at' => $jastiper->checked_in_at ? $jastiper->checked_in_at->diffForHumans() : null,
+                'radius_km' => (float) ($jastiper->radius_km ?? 5.0),
+                'redirect_url' => route('jastiper.dashboard'),
+            ]);
         }
 
         return redirect()->back()->with('success', $msg);
+    }
+
+    /**
+     * Update posisi GPS real-time jastiper & matikan check-in otomatis jika keluar dari kecamatan.
+     */
+    public function jastiperUpdateLocation(Request $request)
+    {
+        $jastiper = Auth::guard('jastiper')->user();
+        if (!$jastiper) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+        }
+
+        $request->validate([
+            'lat' => 'required|numeric',
+            'lng' => 'required|numeric',
+        ]);
+
+        $lat = (float) $request->input('lat');
+        $lng = (float) $request->input('lng');
+
+        $jastiper->current_lat = $lat;
+        $jastiper->current_lng = $lng;
+        $jastiper->saveQuietly();
+
+        // Evaluasi geofence wilayah check-in
+        $geofence = $jastiper->checkAndEnforceCheckinGeofence($lat, $lng);
+
+        return response()->json([
+            'success' => true,
+            'current_lat' => $lat,
+            'current_lng' => $lng,
+            'is_checked_in' => $geofence['is_checked_in'] ?? false,
+            'auto_checked_out' => $geofence['auto_checked_out'] ?? false,
+            'message' => $geofence['message'] ?? 'Lokasi GPS diperbarui.',
+            'distance_km' => $geofence['distance_km'] ?? null,
+            'checkin_location' => $jastiper->checkin_location,
+        ]);
+    }
+
+    /**
+     * Update status aktifasi GPS perangkat jastiper.
+     * Jika GPS dimatikan (gps_active = false):
+     * 1. Check-in lokasi otomatis dilepas (checkin_location = null, checked_in_at = null).
+     * 2. Status kerja diubah ke offline (sehingga di dashboard admin & customer langsung terpantau non-aktif).
+     * Jika GPS dinyalakan (gps_active = true):
+     * 1. Status kerja diubah kembali ke online / tersedia.
+     * 2. Koordinat GPS terbaru disimpan jika dikirim.
+     */
+    public function jastiperUpdateGpsStatus(Request $request)
+    {
+        $jastiper = Auth::guard('jastiper')->user();
+        if (!$jastiper) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
+        }
+
+        $request->validate([
+            'gps_active' => 'required|boolean',
+            'lat' => 'nullable|numeric',
+            'lng' => 'nullable|numeric',
+        ]);
+
+        $gpsActive = $request->boolean('gps_active');
+
+        if (!$gpsActive) {
+            $wasCheckedIn = !empty($jastiper->checkin_location);
+            $previousLocation = $jastiper->checkin_location;
+
+            // Lepas check-in lokasi seketika agar hilang dari dashboard customer
+            $jastiper->checkin_location = null;
+            $jastiper->checked_in_at = null;
+            $jastiper->setWorkStatus(\App\Models\Jastiper::STATUS_OFFLINE);
+
+            return response()->json([
+                'success' => true,
+                'gps_active' => false,
+                'is_checked_in' => false,
+                'work_status' => 'offline',
+                'auto_checked_out' => $wasCheckedIn,
+                'previous_location' => $previousLocation,
+                'message' => $wasCheckedIn
+                    ? "GPS perangkat dinonaktifkan. Check-in di {$previousLocation} otomatis dilepas dan status dialihkan ke Offline."
+                    : "GPS perangkat dinonaktifkan. Status kerja dialihkan ke Offline.",
+            ]);
+        }
+
+        // GPS dinyalakan kembali
+        if ($jastiper->verification_status === 'approved') {
+            $jastiper->setWorkStatus(\App\Models\Jastiper::STATUS_TERSEDIA);
+        }
+
+        if ($request->filled('lat') && $request->filled('lng') && (float) $request->lat != 0 && (float) $request->lng != 0) {
+            $jastiper->current_lat = (float) $request->lat;
+            $jastiper->current_lng = (float) $request->lng;
+            $jastiper->saveQuietly();
+            $jastiper->syncWilayahFromCoordinates();
+        }
+
+        return response()->json([
+            'success' => true,
+            'gps_active' => true,
+            'is_checked_in' => !empty($jastiper->checkin_location),
+            'work_status' => $jastiper->work_status,
+            'current_lat' => $jastiper->current_lat,
+            'current_lng' => $jastiper->current_lng,
+            'message' => 'GPS perangkat aktif kembali. Status kerja siap menerima pesanan!',
+        ]);
     }
 
     /**
@@ -1254,6 +1636,7 @@ class DashboardController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Akun Anda belum terverifikasi oleh Admin.',
+                'csrf_token' => csrf_token(),
                 'orders' => [],
                 'count' => 0,
             ], 403);
@@ -1266,21 +1649,41 @@ class DashboardController extends Controller
                 'message' => $jastiper->work_status === 'standby'
                     ? 'Anda sedang standby. Ubah status ke Tersedia untuk melihat order baru.'
                     : 'Anda sedang offline. Ubah status ke Tersedia untuk melihat order baru.',
+                'csrf_token' => csrf_token(),
                 'orders' => [],
                 'count' => 0,
             ]);
+        }
+
+        $autoCheckedOut = false;
+        $autoCheckedOutMsg = null;
+        if ($request->filled('lat') && $request->filled('lng') && (float) $request->lat != 0 && (float) $request->lng != 0) {
+            $reqLat = (float) $request->lat;
+            $reqLng = (float) $request->lng;
+            $jastiper->current_lat = $reqLat;
+            $jastiper->current_lng = $reqLng;
+            $jastiper->saveQuietly();
+
+            $geofence = $jastiper->checkAndEnforceCheckinGeofence($reqLat, $reqLng);
+            if (!empty($geofence['auto_checked_out'])) {
+                $autoCheckedOut = true;
+                $autoCheckedOutMsg = $geofence['message'];
+            }
         }
 
         if (is_null($jastiper->current_lat) || is_null($jastiper->current_lng)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Lokasi Anda belum ditentukan. Silakan atur titik lokasi di halaman "Atur Area" terlebih dahulu.',
+                'csrf_token' => csrf_token(),
                 'orders' => [],
                 'count' => 0,
             ], 422);
         }
 
         $category = $request->query('category');
+
+        app(\App\Services\OrderExpirationService::class)->expireUnmatchedSearchingOrders();
 
         $orders = Order::whereIn('status', ['menunggu_tawaran', 'ada_tawaran'])
             ->whereNull('jastiper_id')
@@ -1340,6 +1743,8 @@ class DashboardController extends Controller
                 'estimated_fare' => (float) $order->estimated_fare,
                 'estimated_fare_formatted' => 'Rp ' . number_format((float) $order->estimated_fare, 0, ',', '.'),
                 'distance_km' => round((float) $order->distance_km, 2),
+                'is_radius_expanded' => (float) ($order->extra_radius_km ?? 0) > 0,
+                'extra_radius_km' => (float) ($order->extra_radius_km ?? 0),
                 'customer_name' => $order->customer->name ?? '-',
                 'created_at' => $order->created_at->diffForHumans(),
                 'multi_stops' => $order->multi_stops,
@@ -1364,13 +1769,76 @@ class DashboardController extends Controller
                 ];
             });
 
+        $unreadChats = \App\Models\Chat::whereHas('order', fn($q) => $q->where('jastiper_id', $jastiper->id))
+            ->unreadFor('jastiper')
+            ->with(['order.customer'])
+            ->latest()
+            ->take(5)
+            ->get()
+            ->map(function ($chat) {
+                return [
+                    'id' => $chat->id,
+                    'order_id' => $chat->order_id,
+                    'order_description' => $chat->order?->description ?? 'Pesanan #' . $chat->order_id,
+                    'customer_name' => $chat->order?->customer?->name ?? 'Customer',
+                    'message' => $chat->message,
+                    'created_at' => $chat->created_at->diffForHumans(),
+                ];
+            });
+
+        $unreadChatCount = \App\Models\Chat::whereHas('order', fn($q) => $q->where('jastiper_id', $jastiper->id))
+            ->unreadFor('jastiper')
+            ->count();
+
+        $directOrderIds = \App\Models\Order::where('jastiper_id', $jastiper->id)
+            ->where('status', 'menunggu_tawaran')
+            ->pluck('id')
+            ->toArray();
+        $directBookingCount = count($directOrderIds);
+
+        $activeOrders = \App\Models\Order::where('jastiper_id', $jastiper->id)
+            ->whereIn('status', ['menunggu_pembayaran', 'deal', 'diproses', 'barang_diambil', 'sedang_diantar', 'tiba_tujuan'])
+            ->get(['id', 'status', 'description', 'updated_at']);
+
+        $activeOrdersData = $activeOrders->map(fn($o) => [
+            'id' => $o->id,
+            'status' => $o->status,
+            'description' => $o->description,
+        ])->values()->toArray();
+
+        $activeOrderIds = $activeOrders->pluck('id')->toArray();
+
+        $cancelledOrders = \App\Models\Order::where('status', 'dibatalkan')
+            ->where(function ($q) use ($jastiper) {
+                $q->where('jastiper_id', $jastiper->id)
+                  ->orWhereHas('offers', fn($sub) => $sub->where('jastiper_id', $jastiper->id));
+            })
+            ->where('updated_at', '>=', now()->subMinutes(15))
+            ->get(['id', 'description', 'cancellation_reason', 'updated_at'])
+            ->map(fn($o) => [
+                'id' => $o->id,
+                'description' => $o->description,
+                'reason' => $o->cancellation_reason,
+            ]);
+
         return response()->json([
             'success' => true,
             'message' => null,
+            'csrf_token' => csrf_token(),
             'orders' => $formatted,
             'count' => $formatted->count(),
             'radius_km' => (float) $jastiper->radius_km,
             'recent_offers' => $recentOffers,
+            'unread_chat_count' => $unreadChatCount,
+            'unread_chats' => $unreadChats,
+            'direct_booking_count' => $directBookingCount,
+            'direct_order_ids' => $directOrderIds,
+            'active_order_ids' => $activeOrderIds,
+            'active_orders' => $activeOrdersData,
+            'cancelled_orders' => $cancelledOrders,
+            'auto_checked_out' => $autoCheckedOut,
+            'auto_checked_out_message' => $autoCheckedOutMsg,
+            'checkin_location' => $jastiper->checkin_location,
         ]);
     }
 
@@ -1450,6 +1918,13 @@ class DashboardController extends Controller
             $hargaFormatted = 'Rp ' . number_format((float) $request->offered_price, 0, ',', '.');
             $msg = "Halo *{$customer->name}*, ada tawaran baru dari Jastiper *{$jastiper->name}* sebesar *{$hargaFormatted}* untuk belanjaan \"{$order->description}\". Cek dashboard Anda! 📲";
             WhatsAppService::sendMessage($customer->phone_number, $msg);
+
+            // Web Push Notification ke HP Customer
+            try {
+                app(\App\Services\WebPushService::class)->notifyOfferReceived($order, $result['offer']);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('[WebPush] Error notifyOfferReceived: ' . $e->getMessage());
+            }
         }
 
         $msg = 'Tawaran berhasil dikirim! Menunggu keputusan customer.';
@@ -1642,6 +2117,13 @@ class DashboardController extends Controller
             }
         }
 
+        // Web Push Notification ke HP Jastiper yang terpilih (Deal)
+        try {
+            app(\App\Services\WebPushService::class)->notifyOfferAccepted($order, $offer);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('[WebPush] Error notifyOfferAccepted: ' . $e->getMessage());
+        }
+
         $msg = "Deal! Jastiper {$jastiperTerpilih?->name} akan segera memproses belanjaan Anda.";
 
         return $request->wantsJson()
@@ -1676,14 +2158,17 @@ class DashboardController extends Controller
                 : redirect()->back()->with('error', $msg);
         }
 
+        $currentExtra = (float) ($order->extra_radius_km ?? 0.0);
+        $order->extra_radius_km = $currentExtra + 5.0;
         $order->touch();
+        $order->save();
 
         WhatsAppService::sendMessage(
             $customer->phone_number,
-            "Pencarian jastiper telah *diperluas* ke radius yang lebih jauh. Mohon tunggu sejenak, tawaran baru akan segera masuk! 🔎"
+            "Pencarian jastiper telah *diperluas* (+5 KM lebih jauh). Mohon tunggu sejenak, tawaran baru dari jastiper terdekat akan segera masuk! 🔎"
         );
 
-        $msg = 'Pencarian jastiper berhasil diperluas.';
+        $msg = 'Pencarian jastiper berhasil diperluas (+5 KM). Jastiper di area lebih luas kini dapat melihat pesanan Anda.';
 
         return $request->wantsJson()
             ? response()->json(['success' => true, 'message' => $msg])
@@ -1718,6 +2203,7 @@ class DashboardController extends Controller
             'status' => 'dibatalkan',
             'cancelled_by_role' => 'customer',
             'cancelled_by_id' => $customer->id,
+            'cancellation_reason' => $request->input('reason', 'Dibatalkan oleh pelanggan saat mencari jastiper.'),
         ]);
 
         // Bersihkan antrean tawaran pending milik jastiper untuk order ini
@@ -1789,6 +2275,13 @@ class DashboardController extends Controller
                 : redirect()->back()->with('error', $msg);
         }
 
+        if ($order->requiresReceiptProofOnDelivery() && in_array($order->customer_settlement_status, ['pending', 'disputed'], true)) {
+            $msg = 'Menunggu konfirmasi & ACC nominal nota akhir oleh customer sebelum pesanan dapat diselesaikan.';
+            return $request->wantsJson()
+                ? response()->json(['success' => false, 'message' => $msg], 409)
+                : redirect()->back()->with('error', $msg);
+        }
+
         // Titik completion disentralisasi ke OrderCompletionService (Sprint 8
         // Bagian 3 §2.3) — method ini yang bertanggung jawab set status
         // 'selesai', potong komisi, kredit wallet jastiper, trigger badge
@@ -1814,6 +2307,11 @@ class DashboardController extends Controller
     public function customerActiveOrdersFeed(Request $request)
     {
         $customer = Auth::guard('customer')->user();
+
+        $expirationService = app(\App\Services\OrderExpirationService::class);
+        $expirationService->expireUnmatchedSearchingOrders();
+        $expirationService->expireStaleProcessingOrders();
+        $expirationService->autoCompleteDeliveredOrders();
 
         $orders = Order::with([
                 'jastiper',
@@ -1841,8 +2339,9 @@ class DashboardController extends Controller
             ->limit(20)
             ->get();
 
-        $formatted = $orders->map(function ($order) {
+        $formatted = $orders->map(function ($order) use ($expirationService) {
             $secondsSinceCreated = $order->created_at->diffInSeconds(now());
+            $searchRemainingSeconds = $expirationService->calculateRemainingSearchSeconds($order);
 
             $itemsData = $order->items->map(function ($it) {
                 $price = (float) ($it->actual_price ?? $it->estimated_price ?? 0);
@@ -1880,12 +2379,23 @@ class DashboardController extends Controller
                 ] : null,
                 'category' => $order->category,
                 'status' => $order->status,
+                'has_bought_items' => $order->hasBoughtItems(),
+                'has_started_pickup' => $order->hasStartedPickup(),
+                'is_cancelable' => in_array($order->status, ['menunggu_tawaran', 'ada_tawaran', 'menunggu_pembayaran'])
+                    || ($order->status === 'diproses' && !$order->hasBoughtItems()),
                 'estimated_fare' => (float) $order->estimated_fare,
                 'estimated_fare_formatted' => 'Rp ' . number_format((float) $order->estimated_fare, 0, ',', '.'),
                 'has_uploaded_proof' => $order->payments->first() && $order->payments->first()->proof_image !== null,
                 'agreed_fare_formatted' => $order->agreed_fare ? 'Rp ' . number_format((float) $order->agreed_fare, 0, ',', '.') : null,
+                'requires_receipt_proof' => $order->requiresReceiptProofOnDelivery(),
+                'delivery_photo_url' => $order->delivery_photo ? \Illuminate\Support\Facades\Storage::url($order->delivery_photo) : null,
+                'receipt_photo_url' => $order->receipt_photo ? \Illuminate\Support\Facades\Storage::url($order->receipt_photo) : null,
+                'settlement_summary' => $order->settlement_summary,
                 'created_at' => $order->created_at->toIso8601String(),
                 'seconds_since_created' => $secondsSinceCreated,
+                'search_remaining_seconds' => $searchRemainingSeconds,
+                'search_remaining_minutes' => (int) ceil($searchRemainingSeconds / 60),
+                'search_timeout_minutes' => $expirationService->getSearchTimeoutMinutes(),
                 'jastiper' => $order->jastiper ? [
                     'id' => $order->jastiper->id,
                     'name' => $order->jastiper->name,
@@ -1942,10 +2452,168 @@ class DashboardController extends Controller
             ];
         });
 
+        $limit = $request->boolean('all_checkin') ? null : 4;
+        $checkinJastipers = $this->getSameCityCheckinJastipers($request, $customer, $limit)->map(function ($cj) {
+            return [
+                'id' => $cj->id,
+                'name' => $cj->name,
+                'initials' => strtoupper(substr($cj->name, 0, 2)),
+                'rating' => $cj->badge ? number_format($cj->badge->avg_rating, 1) : '5.0',
+                'response_time' => $cj->badge ? ($cj->badge->avg_response_time_minutes ?? '5') : '5',
+                'checkin_location' => $cj->checkin_location,
+                'checkin_city' => $cj->resolveCheckinCity(),
+                'checked_in_at_human' => $cj->checked_in_at ? $cj->checked_in_at->diffForHumans() : 'Baru saja',
+                'booking_url' => route('customer.orders.create', [
+                    'jastiper_id' => $cj->id,
+                    'location' => $cj->checkin_location,
+                ]),
+            ];
+        })->values();
+
         return response()->json([
             'success' => true,
+            'csrf_token' => csrf_token(),
             'orders' => $formatted,
             'count' => $formatted->count(),
+            'customer_city' => $this->resolveCustomerCity($request, $customer),
+            'checkin_jastipers' => $checkinJastipers,
+        ]);
+    }
+
+    /**
+     * Endpoint ringan polling real-time lonceng notifikasi Customer (jalan di semua halaman).
+     * GET /customer/notifications/live
+     */
+    public function customerLiveNotifications()
+    {
+        $customer = Auth::guard('customer')->user();
+        if (!$customer) {
+            return response()->json(['success' => false], 401);
+        }
+
+        $customerId = $customer->id;
+
+        $unreadChatsQuery = \App\Models\Chat::whereHas('order', fn($q) => $q->where('customer_id', $customerId))
+            ->unreadFor('customer');
+
+        $unreadChatCount = (clone $unreadChatsQuery)->count();
+        $unreadChats = (clone $unreadChatsQuery)
+            ->with(['order.jastiper'])
+            ->latest()
+            ->take(6)
+            ->get()
+            ->map(function ($chat) {
+                return [
+                    'id' => $chat->id,
+                    'order_id' => $chat->order_id,
+                    'jastiper_name' => $chat->order?->jastiper?->name ?? 'Jastiper',
+                    'order_description' => \Illuminate\Support\Str::limit($chat->order?->description ?? ('Pesanan #' . $chat->order_id), 28),
+                    'message' => $chat->message,
+                    'created_at_human' => $chat->created_at->diffForHumans(),
+                    'chat_url' => route('customer.chats'),
+                ];
+            })->values();
+
+        $pendingAdjustmentsCount = \App\Models\OrderPriceAdjustment::whereHas('order', fn($q) => $q->where('customer_id', $customerId))
+            ->where('status', 'pending')
+            ->count();
+
+        $disputedOrdersCount = Order::where('customer_id', $customerId)
+            ->where('status', 'bermasalah')
+            ->count();
+
+        $activeOrderUpdatesCount = Order::where('customer_id', $customerId)
+            ->whereIn('status', ['diproses', 'barang_diambil', 'sedang_diantar', 'diantar', 'tiba_tujuan'])
+            ->count();
+
+        $ordersWithOffersCount = Order::where('customer_id', $customerId)
+            ->whereIn('status', ['menunggu_tawaran', 'ada_tawaran'])
+            ->whereHas('offers', fn($q) => $q->where('status', 'pending'))
+            ->count();
+
+        $recentTopupsCount = \App\Models\Topup::whereHas('wallet', fn($q) => $q->where('owner_role', 'customer')->where('owner_id', $customerId))
+            ->where('status', 'berhasil')
+            ->where('updated_at', '>=', now()->subDays(2))
+            ->count();
+
+        $unratedOrdersCount = Order::where('customer_id', $customerId)
+            ->where('status', 'selesai')
+            ->whereDoesntHave('rating')
+            ->where('updated_at', '>=', now()->subDay())
+            ->count();
+
+        $otherCount = $pendingAdjustmentsCount
+            + $disputedOrdersCount
+            + min($activeOrderUpdatesCount, 6)
+            + min($ordersWithOffersCount, 3)
+            + min($recentTopupsCount, 2)
+            + min($unratedOrdersCount, 2);
+
+        $actionableCount = $pendingAdjustmentsCount + $disputedOrdersCount + $unreadChatCount;
+        $totalBadgeCount = $unreadChatCount + $otherCount;
+
+        return response()->json([
+            'success' => true,
+            'unread_chat_count' => $unreadChatCount,
+            'unread_chats' => $unreadChats,
+            'actionable_count' => $actionableCount,
+            'other_count' => $otherCount,
+            'total_badge_count' => $totalBadgeCount,
+        ]);
+    }
+
+    /**
+     * Endpoint ringan polling real-time lonceng notifikasi Jastiper (jalan di semua halaman & semua status kerja).
+     * GET /jastiper/notifications/live
+     */
+    public function jastiperLiveNotifications()
+    {
+        $jastiper = Auth::guard('jastiper')->user();
+        if (!$jastiper) {
+            return response()->json(['success' => false], 401);
+        }
+
+        $jastiperId = $jastiper->id;
+
+        $unreadChatsQuery = \App\Models\Chat::whereHas('order', fn($q) => $q->where('jastiper_id', $jastiperId))
+            ->unreadFor('jastiper');
+
+        $unreadChatCount = (clone $unreadChatsQuery)->count();
+        $unreadChats = (clone $unreadChatsQuery)
+            ->with(['order.customer'])
+            ->latest()
+            ->take(6)
+            ->get()
+            ->map(function ($chat) {
+                $desc = $chat->order?->description ?? ('Pesanan #' . $chat->order_id);
+                return [
+                    'id' => $chat->id,
+                    'order_id' => $chat->order_id,
+                    'customer_name' => $chat->order?->customer?->name ?? 'Customer',
+                    'order_description' => $desc,
+                    'order_description_short' => \Illuminate\Support\Str::limit($desc, 25),
+                    'message' => $chat->message,
+                    'created_at_human' => $chat->created_at->diffForHumans(),
+                ];
+            })->values();
+
+        $directBookingCount = Order::where('jastiper_id', $jastiperId)
+            ->where('status', 'menunggu_tawaran')
+            ->count();
+
+        $disputesCount = Order::where('jastiper_id', $jastiperId)
+            ->where('status', 'bermasalah')
+            ->count();
+
+        $actionableCount = $unreadChatCount + $directBookingCount + $disputesCount;
+
+        return response()->json([
+            'success' => true,
+            'unread_chat_count' => $unreadChatCount,
+            'unread_chats' => $unreadChats,
+            'direct_booking_count' => $directBookingCount,
+            'disputes_count' => $disputesCount,
+            'actionable_count' => $actionableCount,
         ]);
     }
 
@@ -1965,17 +2633,34 @@ class DashboardController extends Controller
             return redirect()->back()->with('error', $errMsg);
         }
 
-        $request->validate([
+        $requiresReceipt = $request->status === 'tiba_tujuan' && $order->requiresReceiptProofOnDelivery();
+
+        $rules = [
             'status' => 'required|in:barang_diambil,sedang_diantar,tiba_tujuan',
-            'photo' => 'nullable|file|mimes:jpg,jpeg,png,webp,heic,heif,jfif|max:25600',
-        ], [
+            'photo' => ($requiresReceipt ? 'required|' : 'nullable|') . 'file|mimes:jpg,jpeg,png,webp,heic,heif,jfif|max:25600',
+        ];
+        if ($requiresReceipt) {
+            $rules['receipt_photo'] = 'required|file|mimes:jpg,jpeg,png,webp,heic,heif,jfif|max:25600';
+            $rules['actual_items_total'] = 'required|numeric|min:0';
+        }
+
+        $request->validate($rules, [
+            'photo.required' => 'Foto bukti pesanan diantar selesai wajib dilampirkan.',
             'photo.file' => 'Berkas foto tidak valid atau gagal terunggah.',
             'photo.mimes' => 'Format foto harus berupa JPG, PNG, WEBP, atau HEIC.',
             'photo.max' => 'Ukuran foto maksimal 25MB.',
+            'receipt_photo.required' => 'Foto nota akhir toko wajib dilampirkan untuk toko tidak terdaftar.',
+            'receipt_photo.file' => 'Berkas foto nota akhir tidak valid atau gagal terunggah.',
+            'receipt_photo.mimes' => 'Format foto nota akhir harus berupa JPG, PNG, WEBP, atau HEIC.',
+            'receipt_photo.max' => 'Ukuran foto nota akhir maksimal 25MB.',
+            'actual_items_total.required' => 'Nominal total nota akhir toko wajib diisi.',
+            'actual_items_total.numeric' => 'Nominal total nota akhir harus berupa angka yang valid.',
+            'actual_items_total.min' => 'Nominal total nota akhir tidak boleh kurang dari Rp 0.',
         ]);
 
         $updateData = ['status' => $request->status];
         $photoPath = null;
+        $receiptPhotoPath = null;
 
         if ($request->hasFile('photo')) {
             $photoPath = \App\Services\ImageUploadService::store($request->file('photo'), 'order_proofs', 'public');
@@ -1985,6 +2670,34 @@ class DashboardController extends Controller
             } elseif ($request->status === 'tiba_tujuan') {
                 $updateData['delivery_photo'] = $photoPath;
                 $updateData['delivery_time'] = now();
+            }
+        }
+
+        $settlementMsg = '';
+        if ($requiresReceipt) {
+            $receiptPhotoPath = \App\Services\ImageUploadService::store($request->file('receipt_photo'), 'order_proofs', 'public');
+            $prepaidItemsTotal = $order->prepaid_items_total;
+            $actualItemsTotal = round((float) $request->input('actual_items_total'), 2);
+            $diff = round($actualItemsTotal - $prepaidItemsTotal, 2);
+            $settlementType = $diff > 0 ? 'cash_addition' : ($diff < 0 ? 'refund' : 'exact');
+
+            $updateData['receipt_photo'] = $receiptPhotoPath;
+            $updateData['actual_items_total'] = $actualItemsTotal;
+            $updateData['price_difference'] = $diff;
+            $updateData['settlement_type'] = $settlementType;
+            $updateData['cash_amount'] = $diff > 0 ? $diff : 0;
+            $updateData['customer_settlement_status'] = 'pending';
+            $updateData['customer_settlement_at'] = null;
+
+            $actualFmt = 'Rp ' . number_format($actualItemsTotal, 0, ',', '.');
+            if ($diff > 0) {
+                $diffFmt = 'Rp ' . number_format($diff, 0, ',', '.');
+                $settlementMsg = " Nota akhir tercatat {$actualFmt} (Penambahan harga tunai/cash {$diffFmt}).";
+            } elseif ($diff < 0) {
+                $diffFmt = 'Rp ' . number_format(abs($diff), 0, ',', '.');
+                $settlementMsg = " Nota akhir tercatat {$actualFmt} (Kelebihan {$diffFmt} akan dikembalikan ke dompet Anda setelah ACC).";
+            } else {
+                $settlementMsg = " Nota akhir tercatat {$actualFmt} (Sesuai estimasi awal).";
             }
         }
 
@@ -2002,12 +2715,18 @@ class DashboardController extends Controller
             $properties['photo'] = $photoPath;
             $properties['photo_type'] = $request->status === 'barang_diambil' ? 'pickup_photo' : 'delivery_photo';
         }
+        if (!empty($receiptPhotoPath)) {
+            $properties['receipt_photo'] = $receiptPhotoPath;
+            $properties['actual_items_total'] = $updateData['actual_items_total'];
+            $properties['price_difference'] = $updateData['price_difference'];
+            $properties['settlement_type'] = $updateData['settlement_type'];
+        }
 
         \App\Services\ActivityLogger::logOrder(
             $order,
             "status_{$request->status}",
             "Jastiper: {$label}" . (!empty($photoPath) ? " (+Foto Bukti)" : ""),
-            "Mitra Jastiper {$jastiper->name} memperbarui status pesanan #{$order->id} menjadi \"{$label}\"" . (!empty($photoPath) ? " dengan melampirkan foto bukti." : ""),
+            "Mitra Jastiper {$jastiper->name} memperbarui status pesanan #{$order->id} menjadi \"{$label}\"" . (!empty($photoPath) ? " dengan melampirkan foto bukti." : "") . $settlementMsg,
             $jastiper,
             'pengantaran',
             $properties
@@ -2016,12 +2735,19 @@ class DashboardController extends Controller
         $statusMessages = [
             'barang_diambil' => "Jastiper telah mengambil barang pesanan \"{$order->description}\"" . (!empty($photoPath) ? " dan melampirkan foto bukti barang." : "."),
             'sedang_diantar' => "Jastiper sedang mengantar pesanan \"{$order->description}\" ke tujuan.",
-            'tiba_tujuan' => "Pesanan \"{$order->description}\" telah tiba di tujuan" . (!empty($photoPath) ? " dengan foto bukti serah terima!" : "!") . " Mohon konfirmasi penerimaan di aplikasi."
+            'tiba_tujuan' => "Pesanan \"{$order->description}\" telah tiba di tujuan" . (!empty($photoPath) ? " dengan foto bukti serah terima" : "") . ($requiresReceipt ? " & foto nota akhir!" . $settlementMsg . " Mohon cek nota & ACC kesesuaian nominal di aplikasi." : "! Mohon konfirmasi penerimaan di aplikasi.")
         ];
         
         if (isset($statusMessages[$request->status])) {
             \App\Services\WhatsAppService::sendMessage($order->customer->phone_number, $statusMessages[$request->status]);
             app(\App\Services\ChatService::class)->sendSystemMessage($order, $statusMessages[$request->status]);
+        }
+
+        // Web Push Notification perubahan status pesanan ke HP Customer
+        try {
+            app(\App\Services\WebPushService::class)->notifyOrderStatusChanged($order, $request->status, $statusMessages[$request->status] ?? null);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('[WebPush] Error notifyOrderStatusChanged: ' . $e->getMessage());
         }
 
         $successMsg = "Status pesanan berhasil diperbarui menjadi \"{$label}\"" . (!empty($photoPath) ? " beserta foto bukti." : ".");
@@ -2033,6 +2759,123 @@ class DashboardController extends Controller
             ]);
         }
 
+        return redirect()->back()->with('success', $successMsg);
+    }
+
+    /**
+     * Jastiper menandai mulai berangkat / jalan menuju lokasi untuk order single store.
+     * Mengupdate status aktivitas menjadi jalan ke toko sebelum upload foto bukti beli.
+     */
+    public function jastiperStartPickup(Request $request, $id)
+    {
+        $jastiper = Auth::guard('jastiper')->user();
+        $order = Order::where('id', $id)->where('jastiper_id', $jastiper->id)->first();
+
+        if (!$order) {
+            $errMsg = 'Order tidak ditemukan atau bukan milik Anda.';
+            if ($request->wantsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $errMsg], 404);
+            }
+            return redirect()->back()->with('error', $errMsg);
+        }
+
+        $order->pickup_started_at = now();
+        $order->save();
+
+        $storeName = $order->merchant?->name ?? 'toko/lokasi belanja';
+
+        \App\Services\ActivityLogger::logOrder(
+            $order,
+            'jastiper_menuju_lokasi',
+            "Jastiper Berangkat Menuju Toko",
+            "Mitra Jastiper {$jastiper->name} sedang dalam perjalanan menuju {$storeName} untuk mengambil pesanan.",
+            $jastiper,
+            'pengantaran',
+            ['store_name' => $storeName, 'started_at' => now()->toIso8601String()]
+        );
+
+        $notifMsg = "🛵 Mitra Jastiper {$jastiper->name} sedang dalam perjalanan menuju {$storeName} untuk mengambil barang pesanan.";
+        app(\App\Services\ChatService::class)->sendSystemMessage($order, $notifMsg);
+
+        $successMsg = "Status berhasil diperbarui! Anda sedang menuju ke {$storeName}.";
+        if ($request->wantsJson() || $request->ajax()) {
+            return response()->json([
+                'success' => true,
+                'message' => $successMsg,
+                'redirect_url' => route('jastiper.dashboard')
+            ]);
+        }
+        return redirect()->back()->with('success', $successMsg);
+    }
+
+    /**
+     * Jastiper menandai mulai berangkat / jalan ke salah satu titik singgah (stop) pada order multi-stop.
+     * Mengupdate status stop menjadi 'menuju_lokasi' sebelum upload foto bukti pembelian.
+     */
+    public function jastiperStartStop(Request $request, $id, $stop_number)
+    {
+        $jastiper = Auth::guard('jastiper')->user();
+        $order = Order::where('id', $id)->where('jastiper_id', $jastiper->id)->first();
+
+        if (!$order) {
+            $errMsg = 'Order tidak ditemukan atau bukan milik Anda.';
+            if ($request->wantsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $errMsg], 404);
+            }
+            return redirect()->back()->with('error', $errMsg);
+        }
+
+        $stops = $order->multi_stops ?: [];
+        $stopNumberInt = (int) $stop_number;
+        $found = false;
+        $stopName = "Stop #{$stopNumberInt}";
+
+        foreach ($stops as $idx => $st) {
+            $currentStopNum = isset($st['stop_number']) ? (int)$st['stop_number'] : ($idx + 1);
+            if ($currentStopNum === $stopNumberInt) {
+                $stops[$idx]['status'] = 'menuju_lokasi';
+                $stops[$idx]['started_at'] = now()->toIso8601String();
+                $stopName = $st['name'] ?: "Stop #{$stopNumberInt}";
+                $found = true;
+                break;
+            }
+        }
+
+        if (!$found) {
+            $errMsg = "Titik singgah Stop #{$stopNumberInt} tidak ditemukan pada pesanan ini.";
+            if ($request->wantsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $errMsg], 404);
+            }
+            return redirect()->back()->with('error', $errMsg);
+        }
+
+        $order->multi_stops = $stops;
+        if (!$order->pickup_started_at) {
+            $order->pickup_started_at = now();
+        }
+        $order->save();
+
+        \App\Services\ActivityLogger::logOrder(
+            $order,
+            'jastiper_menuju_lokasi',
+            "Menuju Lokasi Stop #{$stopNumberInt}",
+            "Mitra Jastiper {$jastiper->name} sedang dalam perjalanan menuju Stop #{$stopNumberInt} ({$stopName}) untuk mengambil barang.",
+            $jastiper,
+            'pengantaran',
+            ['stop_number' => $stopNumberInt, 'store_name' => $stopName, 'started_at' => now()->toIso8601String()]
+        );
+
+        $notifMsg = "🛵 Mitra Jastiper {$jastiper->name} sedang dalam perjalanan menuju Stop #{$stopNumberInt} ({$stopName}) untuk mengambil pesanan.";
+        app(\App\Services\ChatService::class)->sendSystemMessage($order, $notifMsg);
+
+        $successMsg = "Status berhasil diperbarui! Anda sedang menuju ke {$stopName}. Unggah foto bukti pembelian saat barang telah diambil.";
+        if ($request->wantsJson() || $request->ajax()) {
+            return response()->json([
+                'success' => true,
+                'message' => $successMsg,
+                'redirect_url' => route('jastiper.dashboard')
+            ]);
+        }
         return redirect()->back()->with('success', $successMsg);
     }
 
@@ -2179,15 +3022,62 @@ class DashboardController extends Controller
                 : redirect()->back()->with('error', $msg);
         }
 
-        // Titik completion disentralisasi ke OrderCompletionService (Sprint 8
-        // Bagian 3 §2.3) — sama seperti jastiperCompleteOrder() di atas,
-        // supaya potong komisi & kredit wallet jastiper juga terjadi lewat
-        // jalur konfirmasi customer ini.
+        $settlementAction = $request->input('settlement_action', 'approve');
+
+        // Jika customer menolak nominal nota akhir yang diinput jastiper -> tandai disputed dan arahkan ke komplain
+        if ($settlementAction === 'reject' && $order->actual_items_total !== null) {
+            $order->update([
+                'customer_settlement_status' => 'disputed',
+                'customer_settlement_at' => now(),
+            ]);
+
+            \App\Services\ActivityLogger::logOrder(
+                $order,
+                'settlement_disputed',
+                "Customer Menolak Nominal Nota Akhir #{$order->id}",
+                "Customer {$customer->name} menyatakan nominal nota akhir Rp " . number_format((float) $order->actual_items_total, 0, ',', '.') . " tidak sesuai dengan bukti nota.",
+                $customer,
+                'pesanan',
+                ['actual_items_total' => $order->actual_items_total, 'price_difference' => $order->price_difference]
+            );
+
+            $disputeMsg = "Customer menolak kesesuaian nominal nota akhir pada pesanan #{$order->id} (Rp " . number_format((float) $order->actual_items_total, 0, ',', '.') . "). Pencairan ditahan untuk tinjauan komplain.";
+            app(\App\Services\ChatService::class)->sendSystemMessage($order, $disputeMsg);
+            if ($order->jastiper) {
+                \App\Services\WhatsAppService::sendMessage($order->jastiper->phone_number, $disputeMsg);
+            }
+
+            $reportUrl = route('customer.orders.report', $order->id);
+            $warnMsg = 'Nominal nota akhir ditandai tidak sesuai. Silakan kirim detail keluhan agar Admin/CS meninjau bukti foto nota.';
+            return ($request->wantsJson() || $request->ajax())
+                ? response()->json(['success' => true, 'message' => $warnMsg, 'redirect_url' => $reportUrl])
+                : redirect()->to($reportUrl)->with('error', $warnMsg);
+        }
+
+        // Customer menyetujui (ACC) nominal nota akhir & konfirmasi barang diterima
+        if ($order->actual_items_total !== null && in_array($order->customer_settlement_status, [null, 'pending'], true)) {
+            $order->update([
+                'customer_settlement_status' => 'approved',
+                'customer_settlement_at' => now(),
+            ]);
+            $order = $order->fresh();
+        }
+
+        // Titik completion disentralisasi ke OrderCompletionService — menangani
+        // potong komisi, reimbursement sesuai nota akhir, & refund selisih ke dompet customer.
         app(OrderCompletionService::class)->completeOrder($order, 'customer');
 
         $msg = 'Terima kasih telah mengkonfirmasi penerimaan barang!';
-        return $request->wantsJson()
-            ? response()->json(['success' => true, 'message' => $msg])
+        if ($order->settlement_type === 'refund' && (float) $order->price_difference < 0) {
+            $refundFmt = 'Rp ' . number_format(abs((float) $order->price_difference), 0, ',', '.');
+            $msg = "Pesanan selesai & nota disetujui! Pengembalian selisih sebesar {$refundFmt} telah masuk ke Saldo Dompet Anda.";
+        } elseif ($order->settlement_type === 'cash_addition' && (float) $order->price_difference > 0) {
+            $cashFmt = 'Rp ' . number_format((float) $order->price_difference, 0, ',', '.');
+            $msg = "Pesanan selesai & nota disetujui! Penambahan harga tunai sebesar {$cashFmt} tercatat sebagai pembayaran cash saat serah terima.";
+        }
+
+        return ($request->wantsJson() || $request->ajax())
+            ? response()->json(['success' => true, 'message' => $msg, 'redirect_url' => route('customer.dashboard')])
             : redirect()->route('customer.dashboard')->with('success', $msg);
     }
 }

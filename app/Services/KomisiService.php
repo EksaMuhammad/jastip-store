@@ -56,13 +56,51 @@ class KomisiService
                 'item_markup_amount' => $itemMarkupProfit,
             ]);
 
+            // Hitung nilai HPP barang yang dibayar customer di muka (tanpa markup margin platform)
+            $prepaidItemTotal = max(0, round($order->prepaid_items_total - $itemMarkupProfit, 2));
+
+            // Periksa apakah toko/merchant sudah aktif dan disetel di dashboard
+            $activeMerchant = $order->resolveMerchant();
+            $isCashlessMerchant = $activeMerchant && $activeMerchant->isConfiguredAndActive();
+
+            if ($prepaidItemTotal > 0 && $isCashlessMerchant) {
+                // CASE 1: Merchant SUDAH AKTIF / DISETEL
+                // Customer bayar full harga barang, dana HPP masuk otomatis ke Saldo Dompet Merchant
+                // Jastiper TIDAK menalangi cash dan TIDAK menerima penggantian barang (hanya ongkir)
+                $merchantWallet = $activeMerchant->wallet()->firstOrCreate([], ['balance' => 0]);
+                $this->walletService->credit(
+                    $merchantWallet,
+                    $prepaidItemTotal,
+                    'merchant_sales',
+                    $order->id,
+                    "Hasil penjualan barang pesanan #{$order->id} ({$activeMerchant->name})"
+                );
+            }
+
             $jastiper = $order->jastiper;
+            $reimbursementAmount = $prepaidItemTotal;
+
+            // CASE 2 (Toko Non-Mitra): Verifikasi nota akhir yang sudah di-ACC customer / sistem
+            if (!$isCashlessMerchant && $order->actual_items_total !== null && in_array($order->customer_settlement_status, ['approved', 'auto_approved'], true)) {
+                $actualItemsTotal = round((float) $order->actual_items_total, 2);
+                if ($actualItemsTotal < $prepaidItemTotal) {
+                    $refundToCustomer = round($prepaidItemTotal - $actualItemsTotal, 2);
+                    if ($refundToCustomer > 0 && $order->customer) {
+                        $customerWallet = $order->customer->wallet()->firstOrCreate([], ['balance' => 0]);
+                        $this->walletService->credit(
+                            $customerWallet,
+                            $refundToCustomer,
+                            'refund',
+                            $order->id,
+                            "Pengembalian selisih nota akhir pesanan #{$order->id}"
+                        );
+                    }
+                    $reimbursementAmount = $actualItemsTotal;
+                }
+            }
+
             if ($jastiper) {
-                // Catatan: provisioning wallet baru untuk jastiper belum ditangani
-                // di titik manapun di codebase ini (customer juga sama). Supaya
-                // proses komisi tidak gagal gara-gara wallet belum ada, kita
-                // firstOrCreate di sini — aman & idempotent (morphOne unique
-                // constraint di migration wallets menjamin tidak dobel).
+                // Provisioning wallet jastiper
                 $wallet = $jastiper->wallet()->firstOrCreate([], ['balance' => 0]);
 
                 if ($commissionAmount > 0) {
@@ -93,17 +131,15 @@ class KomisiService
                     );
                 }
 
-                // 3. Cairkan talangan belanja (HPP barang toko) bila customer membayar DP barang di muka
-                // Jastiper diganti sebesar modal HPP yang dibayarkan ke kasir toko (tanpa markup margin platform)
-                $rawItemDp = max(0, round((float) ($order->downpayment_amount ?? 0) - $grossAmount, 2));
-                $itemDp = max(0, round($rawItemDp - $itemMarkupProfit, 2));
-                if ($itemDp > 0) {
+                // 3. CASE 2: Toko Baru / Belum Aktif / Titip Belanja Biasa
+                // Penggantian belanja sesuai nota akhir yang sudah disetujui customer
+                if ($reimbursementAmount > 0 && !$isCashlessMerchant) {
                     $this->walletService->credit(
                         $wallet,
-                        $itemDp,
+                        $reimbursementAmount,
                         'item_reimbursement',
                         $order->id,
-                        "Penggantian talangan belanja (HPP barang toko) order #{$order->id}"
+                        "Penggantian belanja (nota akhir) order #{$order->id}"
                     );
                 }
             }

@@ -95,8 +95,11 @@
 
             startPolling() {
                 this.stopPolling();
-                // ~4.5 detik, sesuai catatan Tahap 4 (endpoint dirancang untuk dipanggil tiap 4-5 detik).
-                this.pollHandle = setInterval(() => this.fetchHistory(true), 4500);
+                // Polling chat hanya saat tab/layar aktif
+                this.pollHandle = setInterval(() => {
+                    if (document.hidden) return;
+                    this.fetchHistory(true);
+                }, 5000);
             },
 
             stopPolling() {

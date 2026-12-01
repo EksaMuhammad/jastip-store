@@ -85,7 +85,11 @@ class RatingController extends Controller
         $msg = 'Terima kasih! Rating & review Anda berhasil disimpan.';
 
         return $request->wantsJson()
-            ? response()->json(['success' => true, 'message' => $msg])
+            ? response()->json([
+                'success' => true,
+                'message' => $msg,
+                'redirect_url' => route('customer.dashboard'),
+            ])
             : redirect()->route('customer.dashboard')->with('success', $msg);
     }
 }

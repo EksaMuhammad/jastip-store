@@ -23,8 +23,7 @@ class AdminMutationController extends Controller
      */
     public function print(Request $request)
     {
-        $request->merge(['per_page' => 500]);
-        $data = $this->buildMutationQuery($request);
+        $data = $this->buildMutationQuery($request, 'page', true);
 
         return view('admin.mutations.print', $data);
     }
@@ -32,7 +31,7 @@ class AdminMutationController extends Controller
     /**
      * Helper untuk memproses query mutasi dan menghitung KPI.
      */
-    public function buildMutationQuery(Request $request, string $pageName = 'page'): array
+    public function buildMutationQuery(Request $request, string $pageName = 'page', bool $forPrint = false): array
     {
         // 1. Filter Hari / Waktu Mutasi
         $days = $request->query('days', '7'); // default 7 hari terakhir
@@ -42,8 +41,13 @@ class AdminMutationController extends Controller
 
         if ($days === '1' || $days === 'today') {
             $startDate = now()->startOfDay();
-            $daysLabel = 'Hari Ini (1 Hari)';
+            $daysLabel = 'Hari Ini (' . now()->translatedFormat('d M Y') . ')';
             $days = '1';
+        } elseif ($days === 'this_week' || $days === 'week') {
+            $startDate = now()->startOfWeek();
+            $endDate = now()->endOfWeek();
+            $daysLabel = 'Minggu Ini (' . $startDate->translatedFormat('d M') . ' - ' . $endDate->translatedFormat('d M Y') . ')';
+            $days = 'this_week';
         } elseif ($days === '3') {
             $startDate = now()->subDays(3)->startOfDay();
             $daysLabel = '3 Hari Terakhir';
@@ -53,6 +57,11 @@ class AdminMutationController extends Controller
         } elseif ($days === '14') {
             $startDate = now()->subDays(14)->startOfDay();
             $daysLabel = '14 Hari Terakhir';
+        } elseif ($days === 'this_month' || $days === 'month') {
+            $startDate = now()->startOfMonth();
+            $endDate = now()->endOfMonth();
+            $daysLabel = 'Bulan Ini (' . $startDate->translatedFormat('F Y') . ')';
+            $days = 'this_month';
         } elseif ($days === '30') {
             $startDate = now()->subDays(30)->startOfDay();
             $daysLabel = '30 Hari Terakhir';
@@ -139,13 +148,19 @@ class AdminMutationController extends Controller
         $netMutasi = $totalKredit - $totalDebit;
         $totalCount = (clone $kpiQuery)->count();
 
-        // 8. Paginasi Hasil
-        $perPage = (int) $request->query('per_page', 15);
-        if (!in_array($perPage, [10, 15, 25, 50, 100], true)) {
-            $perPage = 15;
-        }
+        // 8. Paginasi Hasil (atau Ambil Semua Baris Tanpa Batas Jika Sedang Cetak Laporan)
+        $perPage = $request->query('per_page', 15);
+        if ($forPrint || $perPage === 'all') {
+            $perPage = 'all';
+            $mutations = (clone $baseQuery)->latest('created_at')->get();
+        } else {
+            $perPage = (int) $perPage;
+            if (!in_array($perPage, [10, 15, 25, 50, 100], true)) {
+                $perPage = 15;
+            }
 
-        $mutations = (clone $baseQuery)->latest('created_at')->paginate($perPage, ['*'], $pageName)->withQueryString();
+            $mutations = (clone $baseQuery)->latest('created_at')->paginate($perPage, ['*'], $pageName)->withQueryString();
+        }
 
         // Daftar distinct sources untuk filter dropdown
         $availableSources = [
@@ -174,6 +189,25 @@ class AdminMutationController extends Controller
             ->sum('amount');
         $totalLabaPlatform = $totalCommissionOngkir + $totalMarkupProfit;
 
+        // Daftar Penyesuaian / Selisih Nota Akhir Toko Non-Mitra (Dikembalikan vs Penambahan Cash)
+        $settlementTypeFilter = $request->query('settlement_type', 'all');
+        $settlementOrdersQuery = \App\Models\Order::with(['customer', 'jastiper', 'merchant'])
+            ->whereNotNull('actual_items_total');
+        if ($startDate && $endDate) {
+            $settlementOrdersQuery->whereBetween('updated_at', [$startDate, $endDate]);
+        }
+        if (in_array($settlementTypeFilter, ['cash_addition', 'refund', 'exact'], true)) {
+            $settlementOrdersQuery->where('settlement_type', $settlementTypeFilter);
+        }
+        $settlementOrders = (clone $settlementOrdersQuery)->latest('updated_at')->take(50)->get();
+        $settlementSummary = [
+            'cash_addition_total' => (float) (clone $settlementOrdersQuery)->where('settlement_type', 'cash_addition')->sum('price_difference'),
+            'cash_addition_count' => (int) (clone $settlementOrdersQuery)->where('settlement_type', 'cash_addition')->count(),
+            'refund_total' => abs((float) (clone $settlementOrdersQuery)->where('settlement_type', 'refund')->sum('price_difference')),
+            'refund_count' => (int) (clone $settlementOrdersQuery)->where('settlement_type', 'refund')->count(),
+            'pending_acc_count' => (int) (clone $settlementOrdersQuery)->where('customer_settlement_status', 'pending')->count(),
+        ];
+
         return [
             'mutations' => $mutations,
             'days' => $days,
@@ -192,6 +226,9 @@ class AdminMutationController extends Controller
             'totalMarkupProfit' => $totalMarkupProfit,
             'totalCommissionOngkir' => $totalCommissionOngkir,
             'totalLabaPlatform' => $totalLabaPlatform,
+            'settlementOrders' => $settlementOrders,
+            'settlementSummary' => $settlementSummary,
+            'settlementTypeFilter' => $settlementTypeFilter,
             'startDate' => $startDate ? $startDate->format('Y-m-d') : null,
             'endDate' => $endDate ? $endDate->format('Y-m-d') : null,
         ];

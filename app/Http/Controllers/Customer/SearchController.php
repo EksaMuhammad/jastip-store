@@ -203,6 +203,65 @@ class SearchController extends Controller
         ]);
     }
 
+    /**
+     * Live search produk & menu untuk autocomplete form belanja titip beli
+     */
+    public function searchProducts(Request $request)
+    {
+        $query = trim($request->input('q', ''));
+        $storeName = trim($request->input('store_name', ''));
+        $merchantId = $request->input('merchant_id');
+
+        $productQuery = Product::where('is_available', true)
+            ->with(['merchant:id,name,address,latitude,longitude,type']);
+
+        // KASUS 1: Jika toko/warung spesifik dipilih atau diisi:
+        // HANYA cari menu yang benar-benar milik toko tersebut. JANGAN PERNAH mencomot menu toko lain!
+        if (!empty($merchantId)) {
+            $productQuery->where('merchant_id', $merchantId);
+        } elseif (!empty($storeName) && strlen($storeName) >= 2) {
+            $productQuery->whereHas('merchant', function ($m) use ($storeName) {
+                $m->where('name', $storeName)
+                  ->orWhere('name', 'like', "%{$storeName}%");
+            });
+        } else {
+            // KASUS 2: Toko belum diisi sama sekali
+            // Jika kata kunci pencarian barang kosong atau kurang dari 2 karakter, return kosong
+            if (strlen($query) < 2) {
+                return response()->json([]);
+            }
+        }
+
+        // Filter kata kunci nama barang jika diisi
+        if (strlen($query) >= 1) {
+            $productQuery->where(function ($sub) use ($query) {
+                $sub->where('name', 'like', "%{$query}%")
+                    ->orWhere('description', 'like', "%{$query}%");
+            });
+        }
+
+        $products = $productQuery->latest()->take(10)->get();
+
+        $formatted = $products->map(function ($p) {
+            $price = (float) ($p->estimated_price ?: $p->hpp_price ?: 0);
+            return [
+                'id' => $p->id,
+                'name' => $p->name,
+                'description' => $p->description,
+                'price' => $price,
+                'formatted_price' => 'Rp ' . number_format($price, 0, ',', '.'),
+                'merchant_id' => $p->merchant_id,
+                'merchant_name' => $p->merchant ? $p->merchant->name : 'Mitra Toko',
+                'merchant_address' => $p->merchant ? $p->merchant->address : '',
+                'merchant_lat' => $p->merchant ? $p->merchant->latitude : null,
+                'merchant_lng' => $p->merchant ? $p->merchant->longitude : null,
+                'image' => $p->image_url ?? $p->image ?? null,
+            ];
+        });
+
+        return response()->json($formatted);
+    }
+
     public function searchPlaces(Request $request)
     {
         $query = trim($request->input('q', ''));
@@ -212,6 +271,10 @@ class SearchController extends Controller
 
         // Normalisasi alias populer & typo umum bahasa Indonesia
         $aliases = [
+            'piiza' => 'pizza',
+            'piza' => 'pizza',
+            'pizzza' => 'pizza',
+            'pizz' => 'pizza',
             'starbuks' => 'starbucks',
             'starbuk' => 'starbucks',
             'indomart' => 'indomaret',
@@ -230,39 +293,225 @@ class SearchController extends Controller
             $normalizedQuery = preg_replace('/\b' . preg_quote($k, '/') . '\b/i', $v, $normalizedQuery);
         }
 
-        $results = [];
+        // Definisi batas wilayah operasional kota (Bounding Box & Koordinat Pusat)
+        $operationalCities = [
+            'sidoarjo' => [
+                'name' => 'Sidoarjo',
+                'lat' => -7.4478,
+                'lng' => 112.7183,
+                'radius_km' => 25,
+                // min_lon, max_lat, max_lon, min_lat
+                'viewbox' => '112.50,-7.30,112.85,-7.60',
+                'keywords' => ['sidoarjo', 'wonoayu', 'krian', 'waru', 'candi', 'gedangan', 'taman', 'buduran', 'sukodono', 'sedati', 'porong', 'tanggulangin', 'tulangan', 'prambon', 'tarik', 'balongbendo', 'krembung', 'jabon'],
+            ],
+            'surabaya' => [
+                'name' => 'Surabaya',
+                'lat' => -7.2575,
+                'lng' => 112.7521,
+                'radius_km' => 25,
+                'viewbox' => '112.58,-7.15,112.88,-7.38',
+                'keywords' => ['surabaya', 'rungkut', 'gubeng', 'wonokromo', 'tegalsari', 'sukolilo', 'kenjeran', 'tandes', 'sawahan', 'gayungan', 'jambangan', 'karangpilang', 'genteng', 'bubutan', 'simokerto', 'mulyorejo', 'benowo', 'pakal', 'wiyung', 'dukuh pakis', 'sukomanunggal'],
+            ],
+            'malang' => [
+                'name' => 'Malang',
+                'lat' => -7.9839,
+                'lng' => 112.6214,
+                'radius_km' => 30,
+                'viewbox' => '112.45,-7.80,112.80,-8.15',
+                'keywords' => ['malang', 'batu', 'klojen', 'lowokwaru', 'blimbing', 'sukun', 'kedungkandang', 'singosari', 'lawang', 'pakis', 'dau', 'karangploso', 'kepanjen', 'wagir', 'tajinan', 'tumpang'],
+            ],
+            'gresik' => [
+                'name' => 'Gresik',
+                'lat' => -7.1566,
+                'lng' => 112.6555,
+                'radius_km' => 25,
+                'viewbox' => '112.45,-7.00,112.75,-7.30',
+                'keywords' => ['gresik', 'kebomas', 'manyar', 'driyorejo', 'menganti', 'cerme', 'kedamean', 'benjeng', 'balongpanggang', 'dudulsampean'],
+            ],
+        ];
 
-        // 0. Cek kecocokan dengan 4 Layanan Utama JastipKuy
-        $qLower = strtolower($query);
-        foreach (self::$services as $svc) {
-            $isMatch = false;
-            if (str_contains(strtolower($svc['name']), $qLower) || str_contains(strtolower($svc['subtitle']), $qLower)) {
-                $isMatch = true;
-            } else {
-                foreach ($svc['keywords'] as $kw) {
-                    if (str_contains(strtolower($kw), $qLower)) {
-                        $isMatch = true;
-                        break;
-                    }
+        // Tentukan kota target pencarian secara otomatis dari maps / koordinat customer (seluruh Indonesia)
+        $requestedCity = strtolower(trim($request->input('city', '')));
+        $destinationText = strtolower(trim($request->input('destination', '')));
+        $reqLat = $request->input('lat') ? (float) $request->input('lat') : null;
+        $reqLng = $request->input('lng') ? (float) $request->input('lng') : null;
+
+        $targetCityKey = null;
+        $dynamicCityData = null;
+
+        // 1. Prioritas Utama: Koordinat Maps Customer (lat/lng pin tujuan/lokasi di peta)
+        if ($reqLat && $reqLng) {
+            $closestKey = null;
+            $minDist = 999999;
+            foreach ($operationalCities as $key => $cityInfo) {
+                $dist = $this->calculateDistanceKm($reqLat, $reqLng, $cityInfo['lat'], $cityInfo['lng']);
+                if ($dist < $minDist) {
+                    $minDist = $dist;
+                    $closestKey = $key;
                 }
             }
-
-            if ($isMatch) {
-                $results[] = [
-                    'source' => 'service',
-                    'id' => $svc['id'],
-                    'name' => 'Layanan ' . $svc['name'] . ' (' . $svc['subtitle'] . ')',
-                    'display_name' => '🚀 ' . $svc['name'] . ' - ' . $svc['description'],
-                    'address' => $svc['description'],
-                    'url' => $svc['url'],
-                    'type_label' => 'Layanan Utama',
-                    'badge' => '🚀 Layanan Jastip',
-                    'icon' => '🚀',
+            if ($closestKey && $minDist <= 45) {
+                $targetCityKey = $closestKey;
+            } else {
+                $detected = \App\Services\IndonesiaLocationService::detectLocationFromCoordinates($reqLat, $reqLng);
+                $dynName = $detected['city'] ?? 'Sekitar Lokasi';
+                $dynamicCityData = [
+                    'name' => $dynName,
+                    'lat' => $reqLat,
+                    'lng' => $reqLng,
+                    'radius_km' => 35,
+                    'viewbox' => ($reqLng - 0.35) . ',' . ($reqLat + 0.35) . ',' . ($reqLng + 0.35) . ',' . ($reqLat - 0.35),
+                    'keywords' => [strtolower($dynName)],
                 ];
             }
         }
 
-        // 1. Cari Merchant Internal JastipKuy (prioritas utama)
+        // 2. Cek parameter 'city' jika dikirim eksplisit
+        if (!$targetCityKey && !$dynamicCityData && $requestedCity) {
+            foreach ($operationalCities as $key => $cityInfo) {
+                if ($requestedCity === $key || str_contains($requestedCity, $key) || in_array($requestedCity, $cityInfo['keywords'])) {
+                    $targetCityKey = $key;
+                    break;
+                }
+            }
+            if (!$targetCityKey) {
+                $cityInfo = \App\Services\IndonesiaLocationService::getCityInfo($requestedCity);
+                if ($cityInfo) {
+                    $dynamicCityData = [
+                        'name' => $cityInfo['name'],
+                        'lat' => $cityInfo['lat'],
+                        'lng' => $cityInfo['lng'],
+                        'radius_km' => 35,
+                        'viewbox' => ($cityInfo['lng'] - 0.35) . ',' . ($cityInfo['lat'] + 0.35) . ',' . ($cityInfo['lng'] + 0.35) . ',' . ($cityInfo['lat'] - 0.35),
+                        'keywords' => [strtolower($cityInfo['name'])],
+                    ];
+                }
+            }
+        }
+
+        // 3. Cek teks alamat tujuan (destination address) dari peta/form
+        if (!$targetCityKey && !$dynamicCityData && $destinationText) {
+            foreach ($operationalCities as $key => $cityInfo) {
+                foreach ($cityInfo['keywords'] as $kw) {
+                    if (str_contains($destinationText, $kw)) {
+                        $targetCityKey = $key;
+                        break 2;
+                    }
+                }
+            }
+            if (!$targetCityKey) {
+                $detCity = \App\Services\IndonesiaLocationService::detectCityFromText($destinationText);
+                if ($detCity && ($info = \App\Services\IndonesiaLocationService::getCityInfo($detCity))) {
+                    $dynamicCityData = [
+                        'name' => $info['name'],
+                        'lat' => $info['lat'],
+                        'lng' => $info['lng'],
+                        'radius_km' => 35,
+                        'viewbox' => ($info['lng'] - 0.35) . ',' . ($info['lat'] + 0.35) . ',' . ($info['lng'] + 0.35) . ',' . ($info['lat'] - 0.35),
+                        'keywords' => [strtolower($info['name'])],
+                    ];
+                }
+            }
+        }
+
+        // 4. Cek apakah query sendiri menyebut nama kota atau kecamatan di Indonesia
+        if (!$targetCityKey && !$dynamicCityData) {
+            $qLower = strtolower($query);
+            foreach ($operationalCities as $key => $cityInfo) {
+                foreach ($cityInfo['keywords'] as $kw) {
+                    if (str_contains($qLower, $kw)) {
+                        $targetCityKey = $key;
+                        break 2;
+                    }
+                }
+            }
+            if (!$targetCityKey) {
+                $detCity = \App\Services\IndonesiaLocationService::detectCityFromText($query);
+                if ($detCity && ($info = \App\Services\IndonesiaLocationService::getCityInfo($detCity))) {
+                    $dynamicCityData = [
+                        'name' => $info['name'],
+                        'lat' => $info['lat'],
+                        'lng' => $info['lng'],
+                        'radius_km' => 35,
+                        'viewbox' => ($info['lng'] - 0.35) . ',' . ($info['lat'] + 0.35) . ',' . ($info['lng'] + 0.35) . ',' . ($info['lat'] - 0.35),
+                        'keywords' => [strtolower($info['name'])],
+                    ];
+                }
+            }
+        }
+
+        // 5. Cek Alamat Tersimpan Customer yang Sedang Login
+        if (!$targetCityKey && !$dynamicCityData) {
+            $customer = \Illuminate\Support\Facades\Auth::guard('customer')->user();
+            if ($customer) {
+                $saved = \App\Http\Controllers\DashboardController::getCustomerSavedAddresses($customer);
+                if (!empty($saved) && !empty($saved[0]['address'])) {
+                    $savedAddr = strtolower($saved[0]['address']);
+                    foreach ($operationalCities as $key => $cityInfo) {
+                        if (str_contains($savedAddr, $key) || in_array($savedAddr, $cityInfo['keywords'])) {
+                            $targetCityKey = $key;
+                            break;
+                        }
+                    }
+                    if (!$targetCityKey) {
+                        $detCity = \App\Services\IndonesiaLocationService::detectCityFromText($savedAddr);
+                        if ($detCity && ($info = \App\Services\IndonesiaLocationService::getCityInfo($detCity))) {
+                            $dynamicCityData = [
+                                'name' => $info['name'],
+                                'lat' => $info['lat'],
+                                'lng' => $info['lng'],
+                                'radius_km' => 35,
+                                'viewbox' => ($info['lng'] - 0.35) . ',' . ($info['lat'] + 0.35) . ',' . ($info['lng'] + 0.35) . ',' . ($info['lat'] - 0.35),
+                                'keywords' => [strtolower($info['name'])],
+                            ];
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Cek session('customer_location') / session('customer_lat','customer_lng')
+        if (!$targetCityKey && !$dynamicCityData) {
+            $sessLoc = strtolower(session('customer_location', ''));
+            foreach ($operationalCities as $key => $cityInfo) {
+                if (str_contains($sessLoc, $key)) {
+                    $targetCityKey = $key;
+                    break;
+                }
+            }
+            if (!$targetCityKey && session('customer_lat') && session('customer_lng')) {
+                $sLat = (float) session('customer_lat');
+                $sLng = (float) session('customer_lng');
+                $det = \App\Services\IndonesiaLocationService::detectLocationFromCoordinates($sLat, $sLng);
+                if ($det && !empty($det['city'])) {
+                    $dynamicCityData = [
+                        'name' => $det['city'],
+                        'lat' => $sLat,
+                        'lng' => $sLng,
+                        'radius_km' => 35,
+                        'viewbox' => ($sLng - 0.35) . ',' . ($sLat + 0.35) . ',' . ($sLng + 0.35) . ',' . ($sLat - 0.35),
+                        'keywords' => [strtolower($det['city'])],
+                    ];
+                }
+            }
+        }
+
+        // 7. Default ke Sidoarjo jika masih belum terdeteksi
+        if (!$targetCityKey && !$dynamicCityData) {
+            $targetCityKey = 'sidoarjo';
+        }
+
+        $cityData = $dynamicCityData ?? $operationalCities[$targetCityKey];
+        $targetCityKey = $targetCityKey ?: strtolower(preg_replace('/[^a-z0-9]+/i', '_', $cityData['name']));
+        $cityName = $cityData['name'];
+        $cityCenterLat = $cityData['lat'];
+        $cityCenterLng = $cityData['lng'];
+        $maxRadiusKm = $cityData['radius_km'];
+        $viewbox = $cityData['viewbox'];
+
+        $results = [];
+
+        // 1. Cari Merchant Internal JastipKuy (prioritas utama dalam kota terpilih)
         $merchants = Merchant::where('is_active', true)
             ->where(function ($sub) use ($query, $normalizedQuery) {
                 $sub->where('name', 'like', "%{$query}%")
@@ -270,8 +519,20 @@ class SearchController extends Controller
                     ->orWhere('address', 'like', "%{$query}%")
                     ->orWhere('address', 'like', "%{$normalizedQuery}%");
             })
-            ->take(4)
-            ->get();
+            ->get()
+            ->filter(function ($m) use ($cityCenterLat, $cityCenterLng, $maxRadiusKm, $cityData) {
+                $coords = $m->getCoordinates();
+                $dist = $this->calculateDistanceKm($coords['lat'], $coords['lng'], $cityCenterLat, $cityCenterLng);
+                if ($dist <= ($maxRadiusKm + 10)) {
+                    return true;
+                }
+                $addrLower = strtolower($m->address ?? '');
+                foreach ($cityData['keywords'] as $kw) {
+                    if (str_contains($addrLower, $kw)) return true;
+                }
+                return false;
+            })
+            ->take(4);
 
         foreach ($merchants as $m) {
             $coords = $m->getCoordinates();
@@ -279,28 +540,37 @@ class SearchController extends Controller
                 'source' => 'merchant',
                 'id' => $m->id,
                 'name' => $m->name,
-                'display_name' => $m->name . ' - ' . ($m->address ?: 'Jawa Timur'),
-                'address' => $m->address ?: ($m->name . ', Jawa Timur'),
+                'display_name' => $m->name . ' - ' . ($m->address ?: $cityName),
+                'address' => $m->address ?: ($m->name . ', ' . $cityName),
+                'city' => $cityName,
                 'lat' => (float) $coords['lat'],
                 'lng' => (float) $coords['lng'],
                 'type_label' => 'Mitra ' . ucfirst($m->type ?: 'Toko'),
-                'badge' => '🏪 Mitra JastipKuy',
+                'badge' => '🏪 Mitra ' . $cityName,
                 'icon' => ($m->type === 'food') ? '🍔' : '🏪',
             ];
         }
 
-        // 2. Cari dari OpenStreetMap Nominatim (dengan caching 2 jam)
-        $cacheKey = 'places_search_osm_' . md5(strtolower($normalizedQuery));
-        $osmPlaces = \Illuminate\Support\Facades\Cache::remember($cacheKey, 7200, function () use ($normalizedQuery) {
+        // 2. Cari dari OpenStreetMap Nominatim DENGAN BOUNDING BOX KOTA
+        $cacheKey = 'places_search_osm_v4_' . $targetCityKey . '_' . md5(strtolower($normalizedQuery));
+        $osmPlaces = \Illuminate\Support\Facades\Cache::remember($cacheKey, 7200, function () use ($normalizedQuery, $cityName, $viewbox) {
             try {
+                // A. Cari dengan nama kota & viewbox bounded=1
+                $cleanSearch = $normalizedQuery;
+                if (!preg_match('/\b(' . preg_quote($cityName, '/') . ')\b/i', $cleanSearch)) {
+                    $cleanSearch .= ', ' . $cityName;
+                }
+
                 $res = \Illuminate\Support\Facades\Http::timeout(2.5)
                     ->withHeaders(['User-Agent' => 'JastipKuyApp/1.0 (info@jastipkuy.com)'])
                     ->get('https://nominatim.openstreetmap.org/search', [
-                        'q' => $normalizedQuery,
+                        'q' => $cleanSearch,
                         'format' => 'json',
-                        'limit' => 5,
+                        'limit' => 6,
                         'countrycodes' => 'id',
                         'addressdetails' => 1,
+                        'viewbox' => $viewbox,
+                        'bounded' => 1, // KETAT HANYA DALAM VIEWBOX KOTA INI
                     ]);
 
                 if ($res->successful()) {
@@ -310,19 +580,23 @@ class SearchController extends Controller
                     }
                 }
 
-                // Fallback: jika tidak ada hasil dan belum ada nama wilayah, coba tambahkan 'Jawa Timur'
-                if (!preg_match('/(surabaya|sidoarjo|malang|gresik|jawa|pasuruan)/i', $normalizedQuery)) {
-                    $resFallback = \Illuminate\Support\Facades\Http::timeout(2.5)
-                        ->withHeaders(['User-Agent' => 'JastipKuyApp/1.0 (info@jastipkuy.com)'])
-                        ->get('https://nominatim.openstreetmap.org/search', [
-                            'q' => $normalizedQuery . ' Jawa Timur',
-                            'format' => 'json',
-                            'limit' => 4,
-                            'countrycodes' => 'id',
-                            'addressdetails' => 1,
-                        ]);
-                    if ($resFallback->successful()) {
-                        return $resFallback->json();
+                // B. Fallback: tanpa bounded=1 tapi query mengikat ke kota & Indonesia
+                $provinceHint = \App\Services\IndonesiaLocationService::getProvinceForCity($cityName) ?? 'Indonesia';
+                $resFallback = \Illuminate\Support\Facades\Http::timeout(2.5)
+                    ->withHeaders(['User-Agent' => 'JastipKuyApp/1.0 (info@jastipkuy.com)'])
+                    ->get('https://nominatim.openstreetmap.org/search', [
+                        'q' => $normalizedQuery . ', ' . $cityName . ', ' . $provinceHint,
+                        'format' => 'json',
+                        'limit' => 6,
+                        'countrycodes' => 'id',
+                        'addressdetails' => 1,
+                        'viewbox' => $viewbox,
+                    ]);
+
+                if ($resFallback->successful()) {
+                    $data = $resFallback->json();
+                    if (!empty($data)) {
+                        return $data;
                     }
                 }
             } catch (\Throwable $e) {
@@ -334,30 +608,40 @@ class SearchController extends Controller
 
         if (is_array($osmPlaces)) {
             foreach ($osmPlaces as $p) {
+                $pLat = (float) $p['lat'];
+                $pLng = (float) $p['lon'];
+
+                // VALIDASI RADIUS KOTA KETAT:
+                // Hitung jarak ke pusat kota. Jika jarak > radius kota (misal 35 km), buang!
+                // Ini mencegah hasil salah dari Bali, Jakarta, dll.
+                $distToCenter = $this->calculateDistanceKm($pLat, $pLng, $cityCenterLat, $cityCenterLng);
+                if ($distToCenter > ($maxRadiusKm + 8)) {
+                    continue;
+                }
+
                 $addr = $p['address'] ?? [];
                 
-                // Buat ringkasan alamat yang manusiawi & rapi
                 $road = $addr['road'] ?? $addr['pedestrian'] ?? '';
                 $houseNumber = $addr['house_number'] ?? '';
                 $village = $addr['village'] ?? $addr['suburb'] ?? $addr['neighbourhood'] ?? '';
-                $city = $addr['city'] ?? $addr['town'] ?? $addr['municipality'] ?? $addr['county'] ?? '';
-                $state = $addr['state'] ?? 'Jawa Timur';
+                $resCity = $addr['city'] ?? $addr['town'] ?? $addr['municipality'] ?? $addr['county'] ?? $cityName;
 
                 $shortAddrParts = array_filter([
                     trim($road . ' ' . $houseNumber),
                     $village,
-                    $city,
-                    $state,
+                    $resCity,
                 ]);
                 $cleanAddress = !empty($shortAddrParts) ? implode(', ', $shortAddrParts) : ($p['display_name'] ?? '');
 
                 // Nama tempat utama
                 $placeName = $p['name'] ?: ($addr['amenity'] ?? $addr['shop'] ?? $addr['building'] ?? strtok($cleanAddress, ','));
 
-                // Tentukan icon berdasarkan amenity/shop
                 $type = $p['type'] ?? '';
                 $icon = '📍';
-                if (in_array($type, ['cafe', 'coffee_shop', 'restaurant', 'fast_food'])) {
+                $nameLower = strtolower($placeName);
+                if (str_contains($nameLower, 'pizza')) {
+                    $icon = '🍕';
+                } elseif (in_array($type, ['cafe', 'coffee_shop', 'restaurant', 'fast_food'])) {
                     $icon = '☕';
                 } elseif (in_array($type, ['supermarket', 'convenience', 'grocery', 'mall'])) {
                     $icon = '🛒';
@@ -367,17 +651,36 @@ class SearchController extends Controller
                     'source' => 'osm',
                     'id' => $p['place_id'] ?? null,
                     'name' => $placeName,
-                    'display_name' => $placeName . ' (' . ($city ?: $village ?: 'Maps') . ')',
+                    'display_name' => $placeName . ' (' . ($village ?: $resCity) . ')',
                     'address' => $cleanAddress,
-                    'lat' => (float) $p['lat'],
-                    'lng' => (float) $p['lon'],
+                    'city' => $cityName,
+                    'lat' => $pLat,
+                    'lng' => $pLng,
+                    'distance_km' => round($distToCenter, 1),
                     'type_label' => ucfirst($p['type'] ?? 'Lokasi'),
-                    'badge' => '📍 Lokasi Maps',
+                    'badge' => '📍 ' . $cityName,
                     'icon' => $icon,
                 ];
             }
         }
 
         return response()->json($results);
+    }
+
+    /**
+     * Hitung jarak lurus (Great-circle / Haversine) antara dua koordinat dalam satuan KM.
+     */
+    private function calculateDistanceKm(float $lat1, float $lon1, float $lat2, float $lon2): float
+    {
+        $earthRadius = 6371; // km
+        $dLat = deg2rad($lat2 - $lat1);
+        $dLon = deg2rad($lon2 - $lon1);
+
+        $a = sin($dLat / 2) * sin($dLat / 2) +
+             cos(deg2rad($lat1)) * cos(deg2rad($lat2)) *
+             sin($dLon / 2) * sin($dLon / 2);
+
+        $c = 2 * atan2(sqrt($a), sqrt(1 - $a));
+        return $earthRadius * $c;
     }
 }

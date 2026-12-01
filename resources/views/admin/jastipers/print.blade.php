@@ -72,7 +72,7 @@
                     <span class="text-[10px] font-black uppercase tracking-wider text-rose-600 block">MITRA & ARMADA REPORT</span>
                     <h2 class="text-lg font-black text-slate-900 tracking-tight">LAPORAN DATA MITRA JASTIPER</h2>
                     <p class="text-[11px] text-slate-500 mt-1">
-                        Total Mitra: <strong class="text-slate-900">{{ number_format($totalJastiperCount, 0, ',', '.') }} Orang</strong> &bull; Terverifikasi: <strong class="text-emerald-700">{{ number_format($totalApprovedCount, 0, ',', '.') }}</strong> &bull; Online: <strong class="text-blue-700">{{ number_format($totalOnlineCount, 0, ',', '.') }}</strong>
+                        Total Mitra: <strong class="text-slate-900">{{ number_format($totalJastiperCount, 0, ',', '.') }} Orang</strong> &bull; Terverifikasi: <strong class="text-emerald-700">{{ number_format($totalApprovedCount, 0, ',', '.') }}</strong> &bull; Online: <strong class="text-blue-700">{{ number_format($totalOnlineCount, 0, ',', '.') }}</strong> &bull; Saldo Belum Withdraw: <strong class="text-emerald-700">Rp {{ number_format($totalJastiperBalance, 0, ',', '.') }}</strong>
                     </p>
                     <p class="text-[10px] text-slate-400">
                         Dicetak pada: {{ now()->translatedFormat('d F Y, H:i') }} WIB | Oleh: {{ auth()->guard('admin')->user()->name ?? 'Administrator' }}
@@ -115,8 +115,8 @@
                             <td class="py-2 px-3 text-center">
                                 @if($jastip->verification_status === 'approved')
                                     <span class="inline-block px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">Disetujui</span>
-                                @elseif($jastip->verification_status === 'pending')
-                                    <span class="inline-block px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-amber-50 text-amber-700 border border-amber-200">Pending</span>
+                                @elseif(in_array($jastip->verification_status, ['pending', 'menunggu', 'belum']))
+                                    <span class="inline-block px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-amber-50 text-amber-700 border border-amber-200">Menunggu</span>
                                 @else
                                     <span class="inline-block px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-rose-50 text-rose-700 border border-rose-200">Ditolak</span>
                                 @endif

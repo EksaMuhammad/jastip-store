@@ -41,6 +41,7 @@ class JastipWorkflowTest extends TestCase
             'wilayah_id' => $this->wilayah->id,
             'radius_km' => 5.0,
             'is_available' => true,
+            'work_status' => Jastiper::STATUS_TERSEDIA,
         ]);
     }
 
@@ -66,6 +67,7 @@ class JastipWorkflowTest extends TestCase
             ->set('category', 'beli-antar')
             ->set('weight_category', 'ringan')
             ->set('description', 'Titip Nasi Goreng Spesial 1 Porsi Pedas')
+            ->set('estimated_item_price', 25000)
             ->set('origin_address', 'Warung Bu Sri')
             ->set('destination_address', 'Jl. Lowokwaru No. 12')
             ->set('recipient_name', 'Budi Penerima')

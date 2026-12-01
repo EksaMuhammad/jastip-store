@@ -212,6 +212,8 @@ class CustomerServiceManagementTest extends TestCase
         $response->assertStatus(200);
         $response->assertSee('Live Support Desk CS');
         $response->assertSee('alpinejs');
+        $response->assertSee('flex-col lg:flex-row');
+        $response->assertSee('csSupportChat');
 
         // Test with selected customer (like clicking "Buka Chat" on dashboard)
         $responseWithCustomer = $this->actingAs($this->cs1, 'cs')

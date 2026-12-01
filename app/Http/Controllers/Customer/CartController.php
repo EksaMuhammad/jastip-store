@@ -98,15 +98,19 @@ class CartController extends Controller
         $insuranceThreshold = (float) $tariffService->get('insurance_min_order_threshold', 200000);
         $insuranceFee = (float) $tariffService->get('insurance_fee', 2000);
 
-        // Kalkulasi Total Harga Barang
+        // Kalkulasi Total Harga Barang & Skema DP (Partner Aktif 100% vs Titip Beli/Toko Baru 50%)
+        $itemBreakdown = $this->calculateItemDpBreakdown($catalogItems, $customBuyItems);
         $totalCatalogPrice = $catalogItems->sum(fn($it) => ($it->product->final_price ?? 0) * $it->quantity);
         $totalCustomPrice = $customBuyItems->sum(fn($it) => ($it->estimated_price ?? 0) * $it->quantity);
-        $totalItemsPrice = $totalCatalogPrice + $totalCustomPrice;
+        $totalItemsPrice = $itemBreakdown['total_items_price'];
+        $partnerItemsPrice = $itemBreakdown['partner_price'];
+        $manualItemsPrice = $itemBreakdown['manual_price'];
+        $itemDpTotal = $itemBreakdown['item_dp_total'];
         $isInsuranceEligible = $insuranceEnabled && ($totalItemsPrice >= $insuranceThreshold);
 
         $estimatedFare = $routeCalculation['estimated_fare'];
         $initialInsuranceFee = $isInsuranceEligible ? $insuranceFee : 0;
-        $dpAmount = ($totalItemsPrice * 0.5) + $estimatedFare + $initialInsuranceFee;
+        $dpAmount = $itemDpTotal + $estimatedFare + $initialInsuranceFee;
         $grandTotal = $totalItemsPrice + $estimatedFare + $initialInsuranceFee;
 
         $customer = Auth::guard('customer')->user();
@@ -127,6 +131,9 @@ class CartController extends Controller
             'totalCatalogPrice',
             'totalCustomPrice',
             'totalItemsPrice',
+            'partnerItemsPrice',
+            'manualItemsPrice',
+            'itemDpTotal',
             'estimatedFare',
             'dpAmount',
             'grandTotal',
@@ -187,8 +194,9 @@ class CartController extends Controller
      */
     public function calculateRoute(Request $request): JsonResponse
     {
-        $destLat = (float) $request->input('destination_lat', -7.9839);
-        $destLng = (float) $request->input('destination_lng', 112.6214);
+        $defaultCoords = $this->getDefaultCustomerCoordinates();
+        $destLat = (float) $request->input('destination_lat', $defaultCoords['lat']);
+        $destLng = (float) $request->input('destination_lng', $defaultCoords['lng']);
 
         $cart = Cart::with(['cartItems.product.merchant'])
             ->where('customer_id', Auth::guard('customer')->id())
@@ -210,15 +218,17 @@ class CartController extends Controller
             'address' => $destAddr,
         ], $weightCategory);
 
-        $totalCatalogPrice = $catalogItems->sum(fn($it) => ($it->product->final_price ?? 0) * $it->quantity);
-        $totalCustomPrice = $cart->customBuyItems->sum(fn($it) => ($it->estimated_price ?? 0) * $it->quantity);
-        $totalItemsPrice = $totalCatalogPrice + $totalCustomPrice;
+        $itemBreakdown = $this->calculateItemDpBreakdown($catalogItems, $cart->customBuyItems);
+        $totalItemsPrice = $itemBreakdown['total_items_price'];
         $estimatedFare = $calculation['estimated_fare'];
-        $dpAmount = ($totalItemsPrice * 0.5) + $estimatedFare;
+        $dpAmount = $itemBreakdown['item_dp_total'] + $estimatedFare;
         $grandTotal = $totalItemsPrice + $estimatedFare;
 
         return response()->json(array_merge($calculation, [
             'total_items_price' => $totalItemsPrice,
+            'partner_items_price' => $itemBreakdown['partner_price'],
+            'manual_items_price' => $itemBreakdown['manual_price'],
+            'item_dp_total' => $itemBreakdown['item_dp_total'],
             'dp_amount' => $dpAmount,
             'grand_total' => $grandTotal,
             'weight_category' => $weightCategory,
@@ -264,18 +274,21 @@ class CartController extends Controller
         $allStops = $this->collectStops($cart, $merchants);
 
         $firstItemWithDest = $cart->cartItems->filter(fn($it) => !empty($it->destination_lat))->first();
-        $destLat = (float) $request->input('destination_lat', $firstItemWithDest?->destination_lat ?? -7.9839);
-        $destLng = (float) $request->input('destination_lng', $firstItemWithDest?->destination_lng ?? 112.6214);
-        $destAddr = $request->input('destination_address', 'Alamat Pengantaran Utama');
+        $defaultCoords = $this->getDefaultCustomerCoordinates();
+        $destLat = (float) $request->input('destination_lat', $firstItemWithDest?->destination_lat ?? $defaultCoords['lat']);
+        $destLng = (float) $request->input('destination_lng', $firstItemWithDest?->destination_lng ?? $defaultCoords['lng']);
+        $destAddr = $request->input('destination_address', $firstItemWithDest?->destination_address ?? $defaultCoords['address']);
 
         $calculation = DistanceService::calculateMultiStoreRoute($allStops, $destLat, $destLng, [
             'name' => 'Alamat Pengantaran Utama',
             'address' => $destAddr,
         ], $weightCategory);
 
+        $itemBreakdown = $this->calculateItemDpBreakdown($catalogItems, $cart->customBuyItems);
+        $totalItemsPrice = $itemBreakdown['total_items_price'];
         $estimatedFare = $calculation['estimated_fare'];
         $grandTotal = $totalItemsPrice + $estimatedFare;
-        $dpAmount = ($totalItemsPrice * 0.5) + $estimatedFare;
+        $dpAmount = $itemBreakdown['item_dp_total'] + $estimatedFare;
 
         return response()->json([
             'success' => true,
@@ -285,6 +298,9 @@ class CartController extends Controller
             'item_subtotal' => $itemSubtotal,
             'item_subtotal_formatted' => number_format($itemSubtotal, 0, ',', '.'),
             'total_items_price' => $totalItemsPrice,
+            'partner_items_price' => $itemBreakdown['partner_price'],
+            'manual_items_price' => $itemBreakdown['manual_price'],
+            'item_dp_total' => $itemBreakdown['item_dp_total'],
             'total_items_price_formatted' => number_format($totalItemsPrice, 0, ',', '.'),
             'total_cart_count' => $cart->cartItems()->sum('quantity'),
             'weight_category' => $weightCategory,
@@ -330,20 +346,28 @@ class CartController extends Controller
     /**
      * Checkout pesanan keranjang terpadu (Katalog, Titip Beli Kustom, & Jasa Kurir/Antar).
      */
-    public function checkout(Request $request): RedirectResponse
+    public function checkout(Request $request): \Symfony\Component\HttpFoundation\Response
     {
         $cart = Cart::with(['cartItems.product.merchant', 'cartItems.merchant'])
             ->where('customer_id', Auth::guard('customer')->id())
             ->first();
 
         if (!$cart || $cart->cartItems->isEmpty()) {
-            return redirect()->back()->with('error', 'Keranjang masih kosong.');
+            if ($request->wantsJson() || $request->ajax()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Keranjang Anda kosong atau pesanan sudah berhasil diproses.',
+                    'redirect_url' => route('customer.dashboard'),
+                ], 400);
+            }
+            return redirect()->route('customer.dashboard')->with('error', 'Keranjang masih kosong.');
         }
 
         $firstItemWithDest = $cart->cartItems->filter(fn($it) => !empty($it->destination_lat))->first();
-        $destLat = $request->filled('destination_lat') ? (float) $request->input('destination_lat') : ($firstItemWithDest?->destination_lat ?? -7.9839);
-        $destLng = $request->filled('destination_lng') ? (float) $request->input('destination_lng') : ($firstItemWithDest?->destination_lng ?? 112.6214);
-        $destAddress = $request->input('destination_address') ?? $request->input('delivery_location') ?? ($firstItemWithDest?->destination_address ?? 'Alamat Pengantaran Customer');
+        $defaultCoords = $this->getDefaultCustomerCoordinates();
+        $destLat = $request->filled('destination_lat') ? (float) $request->input('destination_lat') : ($firstItemWithDest?->destination_lat ?? $defaultCoords['lat']);
+        $destLng = $request->filled('destination_lng') ? (float) $request->input('destination_lng') : ($firstItemWithDest?->destination_lng ?? $defaultCoords['lng']);
+        $destAddress = $request->input('destination_address') ?? $request->input('delivery_location') ?? ($firstItemWithDest?->destination_address ?? $defaultCoords['address']);
 
         $catalogItems = $cart->catalogItems;
         $customBuyItems = $cart->customBuyItems;
@@ -376,10 +400,11 @@ class CartController extends Controller
             $deliveryFee = (int) $request->input('delivery_fee');
         }
 
-        // Hitung total harga barang
+        // Hitung total harga barang & skema DP (Mitra Toko Aktif 100% vs Titip Beli/Toko Baru 50%)
+        $itemBreakdown = $this->calculateItemDpBreakdown($catalogItems, $customBuyItems);
         $totalCatalogPrice = $catalogItems->sum(fn($it) => ($it->product->final_price ?? 0) * $it->quantity);
         $totalCustomPrice = $customBuyItems->sum(fn($it) => ($it->estimated_price ?? 0) * $it->quantity);
-        $estimatedItemsPrice = $totalCatalogPrice + $totalCustomPrice;
+        $estimatedItemsPrice = $itemBreakdown['total_items_price'];
 
         // Konfigurasi & verifikasi proteksi asuransi pesanan
         $tariffService = app(TariffService::class);
@@ -390,8 +415,8 @@ class CartController extends Controller
         $hasInsurance = $request->boolean('has_insurance') && $insuranceEnabled && ($estimatedItemsPrice >= $insuranceThreshold);
         $appliedInsuranceFee = $hasInsurance ? $insuranceFee : 0;
 
-        // Skema DP: 50% barang + full ongkir + premi asuransi (jika dipilih)
-        $dpAmount = ($estimatedItemsPrice * 0.5) + $deliveryFee + $appliedInsuranceFee;
+        // Skema Pembayaran: Mitra Toko Terdaftar 100% Full + Titip Beli Manual 50% DP + full ongkir + premi asuransi (jika dipilih)
+        $dpAmount = $itemBreakdown['item_dp_total'] + $deliveryFee + $appliedInsuranceFee;
 
         // Tentukan kategori order & primary merchant
         $hasMultiDropoff = $routeCalculation['has_multi_dropoff'] ?? false;
@@ -457,8 +482,8 @@ class CartController extends Controller
                 return "Stop " . ($i + 1) . " [{$actLabel}]: {$st['name']}";
             }, $multiStops, array_keys($multiStops)))
             : ($firstStop['address'] ?? 'Sesuai Rute');
-        $originLat = $firstStop['lat'] ?? -7.9839;
-        $originLng = $firstStop['lng'] ?? 112.6214;
+        $originLat = $firstStop['lat'] ?? $defaultCoords['lat'];
+        $originLng = $firstStop['lng'] ?? $defaultCoords['lng'];
 
         // Ambil reference photo dari item titip beli / jasa jika ada
         $refPhoto = $customBuyItems->first(fn($it) => !empty($it->reference_photo))?->reference_photo
@@ -607,17 +632,41 @@ class CartController extends Controller
                     $pName = \Illuminate\Support\Str::limit($pName, 85);
                 }
 
-                $prod = \App\Models\Product::firstOrCreate(
-                    ['merchant_id' => $item->merchant_id, 'name' => $pName],
-                    [
+                $prod = \App\Models\Product::where('merchant_id', $item->merchant_id)
+                    ->where(function($q) use ($pName) {
+                        $q->where('name', $pName)
+                          ->orWhereRaw('LOWER(TRIM(name)) = ?', [strtolower($pName)]);
+                    })
+                    ->first();
+
+                // Fuzzy matching untuk mencegah duplikasi akibat typo pada toko yang sama
+                if (!$prod) {
+                    $existingProducts = \App\Models\Product::where('merchant_id', $item->merchant_id)->get();
+                    $normNew = strtolower($pName);
+                    foreach ($existingProducts as $ep) {
+                        $normEp = strtolower(trim($ep->name));
+                        $sim = 0;
+                        similar_text($normEp, $normNew, $sim);
+                        if ($sim >= 85 || (strlen($normNew) >= 5 && levenshtein($normEp, $normNew) <= 2)) {
+                            $prod = $ep;
+                            break;
+                        }
+                    }
+                }
+
+                if (!$prod) {
+                    $markupPercent = (float) app(\App\Services\TariffService::class)->get('merchant_markup_percent', 10);
+                    $prod = \App\Models\Product::create([
+                        'merchant_id' => $item->merchant_id,
+                        'name' => $pName,
                         'description' => $item->description,
-                        'hpp_price' => $pPrice,
+                        'hpp_price' => round($pPrice * (1 - ($markupPercent / 100)), 2),
                         'estimated_price' => $pPrice,
                         'image' => $item->reference_photo,
                         'is_available' => true,
                         'is_auto_markup' => false,
-                    ]
-                );
+                    ]);
+                }
                 if (!empty($item->reference_photo) && empty($prod->image)) {
                     $prod->update(['image' => $item->reference_photo]);
                 }
@@ -665,9 +714,48 @@ class CartController extends Controller
         $cart->cartItems()->delete();
         $cart->update(['merchant_id' => null]);
 
+        // Broadcast Web Push Notification ke Jastiper terdekat yang sedang aktif
+        try {
+            $nearbyJastipers = \App\Models\Jastiper::receivingOrders()
+                ->where('verification_status', 'approved')
+                ->with('pushSubscriptions')
+                ->get()
+                ->filter(function (\App\Models\Jastiper $jastiper) use ($order) {
+                    if ($order->origin_lat && $order->origin_lng && $jastiper->current_lat && $jastiper->current_lng) {
+                        $maxRadiusKm = max((float) ($jastiper->radius_km ?? 10.0), 10.0);
+                        $distanceKm = \App\Models\Jastiper::calculateDistance(
+                            (float) $order->origin_lat,
+                            (float) $order->origin_lng,
+                            (float) $jastiper->current_lat,
+                            (float) $jastiper->current_lng
+                        );
+
+                        return $distanceKm <= $maxRadiusKm;
+                    }
+
+                    return $order->wilayah_id && $jastiper->wilayah_id === $order->wilayah_id;
+                })
+                ->values();
+
+            if ($nearbyJastipers->isNotEmpty()) {
+                app(\App\Services\WebPushService::class)->notifyNewNearbyOrder($order, $nearbyJastipers);
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('[WebPush] Error notifyNewNearbyOrder: ' . $e->getMessage());
+        }
+
         $successMsg = $isMultiStop
             ? "Pesanan Terpadu Multi-Stop (" . count($multiStops) . " Titik Rute) berhasil dibuat dengan rute berantai {$totalDistance} KM! Menunggu tawaran dari Jastiper."
             : "Pesanan Terpadu berhasil dibuat! Menunggu tawaran dari Jastiper.";
+
+        if ($request->wantsJson() || $request->ajax()) {
+            return response()->json([
+                'success' => true,
+                'message' => $successMsg,
+                'redirect_url' => route('customer.dashboard'),
+                'order_id' => $order->id,
+            ]);
+        }
 
         return redirect()->route('customer.dashboard')->with('success', $successMsg);
     }
@@ -732,6 +820,8 @@ class CartController extends Controller
             $addr = $cItem->origin_address ?: ($merchantObj ? $merchantObj->address : 'Titik Pembelian Kustom');
             $isFood = ($merchantObj && $merchantObj->type === 'food') || $isPerishableItem($cItem->name . ' ' . $cItem->description, $merchantObj);
 
+            $defaultCoords = $this->getDefaultCustomerCoordinates();
+
             $stops[] = [
                 'id' => 'custom_' . $cItem->id,
                 'type' => 'custom_buy',
@@ -741,8 +831,8 @@ class CartController extends Controller
                 'name' => $displayName,
                 'badge' => $isFood ? '☕ Titip Beli Kuliner' : $badgeTitle,
                 'address' => $addr,
-                'lat' => (float) ($cItem->origin_lat ?? ($merchantObj?->latitude ?? -7.9839)),
-                'lng' => (float) ($cItem->origin_lng ?? ($merchantObj?->longitude ?? 112.6214)),
+                'lat' => (float) ($cItem->origin_lat ?? ($merchantObj?->latitude ?? $defaultCoords['lat'])),
+                'lng' => (float) ($cItem->origin_lng ?? ($merchantObj?->longitude ?? $defaultCoords['lng'])),
                 'notes' => $cItem->description ?: "Est. Rp " . number_format($cItem->estimated_price ?? 0, 0, ',', '.'),
                 'item_count' => $cItem->quantity ?: 1,
                 'is_perishable' => $isFood,
@@ -757,8 +847,8 @@ class CartController extends Controller
             if (!empty($dItem->stops_data) && is_array($dItem->stops_data)) {
                 foreach ($dItem->stops_data as $sIdx => $stopInfo) {
                     $stopAddr = $stopInfo['address'] ?? "Titik Singgah " . ($sIdx + 1);
-                    $stopLat = !empty($stopInfo['lat']) ? (float)$stopInfo['lat'] : (float)($dItem->origin_lat ?? -7.9839);
-                    $stopLng = !empty($stopInfo['lng']) ? (float)$stopInfo['lng'] : (float)($dItem->origin_lng ?? 112.6214);
+                    $stopLat = !empty($stopInfo['lat']) ? (float)$stopInfo['lat'] : (float)($dItem->origin_lat ?? $defaultCoords['lat']);
+                    $stopLng = !empty($stopInfo['lng']) ? (float)$stopInfo['lng'] : (float)($dItem->origin_lng ?? $defaultCoords['lng']);
                     $action = $stopInfo['action'] ?? 'pickup';
                     $isDropoff = ($action === 'dropoff');
 
@@ -797,8 +887,8 @@ class CartController extends Controller
                     'name' => 'Jemput: ' . $dItem->name,
                     'badge' => "📦 {$serviceName} (Jemput)",
                     'address' => $dItem->origin_address ?: 'Titik Penjemputan',
-                    'lat' => (float) ($dItem->origin_lat ?? -7.9839),
-                    'lng' => (float) ($dItem->origin_lng ?? 112.6214),
+                    'lat' => (float) ($dItem->origin_lat ?? $defaultCoords['lat']),
+                    'lng' => (float) ($dItem->origin_lng ?? $defaultCoords['lng']),
                     'notes' => $dItem->description ?: 'Pengambilan barang/dokumen',
                     'item_count' => 1,
                     'is_perishable' => false,
@@ -814,8 +904,8 @@ class CartController extends Controller
                         'name' => 'Antar: ' . ($dItem->recipient_name ?: $dItem->name),
                         'badge' => "🔵 Antar Penerima",
                         'address' => $dItem->destination_address,
-                        'lat' => (float) ($dItem->destination_lat ?? -7.9839),
-                        'lng' => (float) ($dItem->destination_lng ?? 112.6214),
+                        'lat' => (float) ($dItem->destination_lat ?? $defaultCoords['lat']),
+                        'lng' => (float) ($dItem->destination_lng ?? $defaultCoords['lng']),
                         'recipient_name' => $dItem->recipient_name,
                         'recipient_phone' => $dItem->recipient_phone,
                         'notes' => "Untuk: " . ($dItem->recipient_name ? "{$dItem->recipient_name} ({$dItem->recipient_phone})" : "Penerima") . ($dItem->description ? " - {$dItem->description}" : ""),
@@ -827,6 +917,36 @@ class CartController extends Controller
         }
 
         return $stops;
+    }
+
+    /**
+     * Ambil koordinat default pengantaran customer (Alamat tersimpan -> Session -> Sidoarjo)
+     */
+    protected function getDefaultCustomerCoordinates(): array
+    {
+        $customer = Auth::guard('customer')->user();
+        if ($customer) {
+            $saved = \App\Http\Controllers\DashboardController::getCustomerSavedAddresses($customer);
+            if (!empty($saved) && !empty($saved[0]['latitude']) && !empty($saved[0]['longitude'])) {
+                return [
+                    'lat' => (float) $saved[0]['latitude'],
+                    'lng' => (float) $saved[0]['longitude'],
+                    'address' => $saved[0]['address'] ?? 'Alamat Tersimpan Customer',
+                ];
+            }
+        }
+        if (session('customer_lat') && session('customer_lng')) {
+            return [
+                'lat' => (float) session('customer_lat'),
+                'lng' => (float) session('customer_lng'),
+                'address' => session('customer_location') ?: 'Sidoarjo, Jawa Timur',
+            ];
+        }
+        return [
+            'lat' => -7.4478,
+            'lng' => 112.7183,
+            'address' => 'Sidoarjo, Jawa Timur',
+        ];
     }
 
     /**
@@ -863,5 +983,35 @@ class CartController extends Controller
         }
 
         return 'ringan';
+    }
+
+    /**
+     * Hitung rincian harga barang & skema pembayaran di muka (Full Payment 100%):
+     * Baik toko mitra terdaftar maupun toko non-mitra / titip beli manual dibayar 100% di awal.
+     * Untuk toko non-mitra, selisih nota akhir (penambahan cash / pengembalian saldo) diverifikasi saat pengantaran.
+     */
+    private function calculateItemDpBreakdown($catalogItems, $customBuyItems): array
+    {
+        $catalogItems = $catalogItems ?? collect();
+        $customBuyItems = $customBuyItems ?? collect();
+
+        $partnerCatalogPrice = (float) $catalogItems->filter(function ($it) {
+            return $it->product && $it->product->merchant && $it->product->merchant->isConfiguredAndActive();
+        })->sum(fn($it) => ($it->product->final_price ?? 0) * $it->quantity);
+
+        $totalCatalogPrice = (float) $catalogItems->sum(fn($it) => ($it->product->final_price ?? 0) * $it->quantity);
+        $totalCustomPrice = (float) $customBuyItems->sum(fn($it) => ($it->estimated_price ?? 0) * $it->quantity);
+
+        $nonPartnerCatalogPrice = max(0, $totalCatalogPrice - $partnerCatalogPrice);
+        $manualItemsPrice = $nonPartnerCatalogPrice + $totalCustomPrice;
+
+        $totalItemsPrice = round($totalCatalogPrice + $totalCustomPrice, 2);
+
+        return [
+            'partner_price' => $partnerCatalogPrice,
+            'manual_price' => $manualItemsPrice,
+            'item_dp_total' => $totalItemsPrice,
+            'total_items_price' => $totalItemsPrice,
+        ];
     }
 }

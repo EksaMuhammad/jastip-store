@@ -204,5 +204,31 @@ class AdminMutationTest extends TestCase
         $response->assertSee('2.000');
         $response->assertSee('Potongan komisi platform (10%) order #' . $order->id);
     }
+
+    public function test_print_mutations_renders_all_rows_without_15_row_truncation()
+    {
+        $customerWallet = $this->customer->wallet()->firstOrCreate([], ['balance' => 1000000]);
+
+        // Buat 25 transaksi dalam rentang 3 hari terakhir
+        for ($i = 1; $i <= 25; $i++) {
+            WalletTransaction::create([
+                'wallet_id' => $customerWallet->id,
+                'type' => 'kredit',
+                'amount' => 10000 + $i,
+                'source' => 'topup',
+                'description' => "Transaksi Cetak Unik #{$i}",
+                'created_at' => now()->subHours($i),
+            ]);
+        }
+
+        // Print untuk 7 hari: seluruh 25 baris harus muncul (tidak terpotong batas 15 baris)
+        $response = $this->actingAs($this->admin, 'admin')->get(route('admin.mutations.print', ['days' => '7']));
+        $response->assertStatus(200);
+        $response->assertSee('Total Baris Data:');
+        $response->assertSee('25 Baris');
+        $response->assertSee('Transaksi Cetak Unik #1');
+        $response->assertSee('Transaksi Cetak Unik #15');
+        $response->assertSee('Transaksi Cetak Unik #25');
+    }
 }
 

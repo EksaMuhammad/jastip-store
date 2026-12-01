@@ -32,20 +32,14 @@ class Product extends Model
     ];
 
     /**
-     * Dapatkan harga HPP efektif (modal toko)
+     * Dapatkan harga HPP efektif (hak / untung bersih toko)
+     * Dihitung di belakang layar: harga jual dikurangi persenan markup/komisi platform dari admin
      */
     public function getEffectiveHppPriceAttribute(): float
     {
-        if ($this->has_discount && !empty($this->discount_hpp_price) && $this->discount_hpp_price > 0) {
-            return (float) $this->discount_hpp_price;
-        }
-
-        if (!empty($this->hpp_price) && $this->hpp_price > 0) {
-            return (float) $this->hpp_price;
-        }
-
+        $finalPrice = (float) $this->final_price;
         $markup = (float) app(\App\Services\TariffService::class)->get('merchant_markup_percent', 10);
-        return round($this->estimated_price / (1 + ($markup / 100)), 2);
+        return max(0, round($finalPrice * (1 - ($markup / 100)), 2));
     }
 
     /**

@@ -3,7 +3,52 @@
 @section('title', 'Booking Jastiper')
 
 @section('content')
-<div class="min-h-screen bg-[#F3F4F6] py-8 pb-24" x-data="{ tab: 'checkin' }">
+<script>
+    window.customerBookingPage = function() {
+        return {
+            tab: 'checkin',
+            activeCheckinIds: @json($checkinJastipers->pluck('id')->values()),
+            customerLat: null,
+            customerLng: null,
+            init() {
+                const poll = async () => {
+                    if (document.hidden) return;
+                    try {
+                        let endpoint = '{{ route('customer.orders.active-feed', ['all_checkin' => 1], false) }}';
+                        if (this.customerLat !== null && this.customerLng !== null) {
+                            endpoint += '&lat=' + encodeURIComponent(this.customerLat) + '&lng=' + encodeURIComponent(this.customerLng);
+                        }
+                        const res = await fetch(endpoint, {
+                            headers: { 'Accept': 'application/json' }
+                        });
+                        if (res.ok) {
+                            const data = await res.json();
+                            if (Array.isArray(data.checkin_jastipers)) {
+                                this.activeCheckinIds = data.checkin_jastipers.map(j => j.id);
+                            }
+                        }
+                    } catch (e) {}
+                };
+                if (navigator.geolocation) {
+                    navigator.geolocation.getCurrentPosition(
+                        (pos) => {
+                            this.customerLat = pos.coords.latitude;
+                            this.customerLng = pos.coords.longitude;
+                            poll();
+                        },
+                        () => {},
+                        { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+                    );
+                }
+                setInterval(poll, 5000);
+                document.addEventListener('visibilitychange', () => {
+                    if (!document.hidden) poll();
+                });
+            }
+        };
+    };
+</script>
+<div class="min-h-screen bg-[#F3F4F6] py-8 pb-24" x-data="customerBookingPage()">
     <div class="max-w-4xl mx-auto px-4">
         
         <!-- Breadcrumb / Navigation -->
@@ -70,8 +115,8 @@
         <div x-show="tab === 'checkin'" class="space-y-4" x-transition:enter="transition ease-out duration-200" x-transition:enter-start="opacity-0 translate-y-2">
             
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                @forelse($checkinJastipers as $jastiper)
-                    <div class="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm space-y-4 hover:border-rose-500/35 transition duration-150 relative overflow-hidden flex flex-col justify-between">
+                @foreach($checkinJastipers as $jastiper)
+                    <div x-show="activeCheckinIds.includes({{ $jastiper->id }})" x-transition class="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm space-y-4 hover:border-rose-500/35 transition duration-150 relative overflow-hidden flex flex-col justify-between">
                         
                         <!-- Header Card -->
                         <div class="flex justify-between items-start gap-3">
@@ -145,20 +190,20 @@
                         </div>
 
                     </div>
-                @empty
-                    <div class="md:col-span-2 bg-white border border-slate-200/80 rounded-3xl py-12 px-6 text-center flex flex-col items-center justify-center space-y-4 shadow-sm min-h-[220px]">
-                        <div class="w-12 h-12 bg-rose-50 text-rose-500 rounded-full flex items-center justify-center mb-1 shadow-sm shrink-0">
-                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
-                            </svg>
-                        </div>
-                        <h4 class="font-display font-extrabold text-xs text-slate-800 uppercase tracking-wider">Belum Ada Jastiper Check-in</h4>
-                        <p class="text-[10px] text-slate-400 max-w-xs leading-relaxed mx-auto">Saat ini belum ada Jastiper yang mengumumkan posisi belanjanya di Malang. Silakan pesan lewat orderan umum.</p>
-                        <div class="pt-2">
-                            <a href="{{ route('customer.orders.create') }}" class="inline-block bg-slate-900 hover:bg-slate-800 text-white font-bold text-[9px] px-6 py-3 rounded-full uppercase tracking-wider transition shadow-sm">Buat Orderan Umum</a>
-                        </div>
+                @endforeach
+
+                <div x-show="activeCheckinIds.length === 0" x-cloak class="md:col-span-2 bg-white border border-slate-200/80 rounded-3xl py-12 px-6 text-center flex flex-col items-center justify-center space-y-4 shadow-sm min-h-[220px]">
+                    <div class="w-12 h-12 bg-rose-50 text-rose-500 rounded-full flex items-center justify-center mb-1 shadow-sm shrink-0">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+                        </svg>
                     </div>
-                @endforelse
+                    <h4 class="font-display font-extrabold text-xs text-slate-800 uppercase tracking-wider">Belum Ada Jastiper Check-in</h4>
+                    <p class="text-[10px] text-slate-400 max-w-xs leading-relaxed mx-auto">Saat ini belum ada Jastiper yang sedang check-in aktif. Silakan pesan lewat orderan umum.</p>
+                    <div class="pt-2">
+                        <a href="{{ route('customer.orders.create') }}" class="inline-block bg-slate-900 hover:bg-slate-800 text-white font-bold text-[9px] px-6 py-3 rounded-full uppercase tracking-wider transition shadow-sm">Buat Orderan Umum</a>
+                    </div>
+                </div>
             </div>
 
         </div>

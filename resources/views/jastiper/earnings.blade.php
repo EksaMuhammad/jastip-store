@@ -39,48 +39,104 @@
             recentTransactions: [],
             withdrawModalOpen: false,
             submitting: false,
+            displayAmount: '',
             form: { amount: '', bank_name: '', bank_account_number: '', bank_account_holder: '' },
             dataUrl: config.dataUrl,
             withdrawUrl: config.withdrawUrl,
             csrfToken: config.csrfToken,
 
+            pollTimer: null,
+
             init() {
-                this.fetchData();
+                this.fetchData(false);
+
+                // Polling otomatis setiap 4 detik untuk update saldo, status withdraw & mutasi secara real-time
+                this.pollTimer = setInterval(() => {
+                    if (!document.hidden) {
+                        this.fetchData(true);
+                    }
+                }, 4000);
+
+                // Langsung perbarui data seketika saat user kembali membuka aplikasi/tab
+                document.addEventListener('visibilitychange', () => {
+                    if (!document.hidden) {
+                        this.fetchData(true);
+                    }
+                });
             },
 
-            async fetchData() {
-                this.loading = true;
+            async fetchData(silent = false) {
+                if (!silent) {
+                    this.loading = true;
+                }
                 try {
                     const url = new URL(this.dataUrl, window.location.origin);
                     url.searchParams.set('period', this.period);
 
-                    const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json' } });
+                    const res = await fetch(url.toString(), { 
+                        headers: { 
+                            'Accept': 'application/json',
+                            'Cache-Control': 'no-cache'
+                        } 
+                    });
                     const data = await res.json();
+
+                    const oldPending = this.pendingWithdraw;
+                    const newPending = data.pending_withdraw || null;
+
+                    // Deteksi perubahan status: jika sebelumnya ada pengajuan 'menunggu' lalu di-ACC atau ditolak
+                    if (oldPending && !newPending) {
+                        const latest = (data.recent_withdraws && data.recent_withdraws.length > 0) ? data.recent_withdraws[0] : null;
+                        if (latest && latest.id === oldPending.id) {
+                            if (latest.status === 'disetujui') {
+                                jastiperNotifyEarnings('🎉 Pengajuan withdraw Rp ' + Number(latest.amount).toLocaleString('id-ID') + ' telah DISETUJUI oleh Admin! Saldo telah dicairkan.', true);
+                            } else if (latest.status === 'ditolak') {
+                                jastiperNotifyEarnings('⚠️ Pengajuan withdraw Rp ' + Number(latest.amount).toLocaleString('id-ID') + ' DITOLAK: ' + (latest.admin_note || 'Tidak memenuhi syarat'), false);
+                            }
+                        }
+                    }
 
                     this.saldo = data.saldo || 0;
                     this.breakdown = data.breakdown || [];
                     this.totalNet = data.total_net || 0;
-                    this.pendingWithdraw = data.pending_withdraw || null;
+                    this.pendingWithdraw = newPending;
                     this.recentWithdraws = data.recent_withdraws || [];
                     this.recentTransactions = data.recent_transactions || [];
                 } catch (e) {
-                    jastiperNotifyEarnings('Gagal memuat data rekap. Coba reload halaman.', false);
+                    if (!silent) {
+                        jastiperNotifyEarnings('Gagal memuat data rekap. Coba reload halaman.', false);
+                    }
                 } finally {
-                    this.loading = false;
+                    if (!silent) {
+                        this.loading = false;
+                    }
                 }
             },
 
             switchPeriod(p) {
                 this.period = p;
-                this.fetchData();
+                this.fetchData(false);
             },
 
             openWithdrawModal() {
                 this.form.amount = '';
+                this.displayAmount = '';
                 this.withdrawModalOpen = true;
             },
             closeWithdrawModal() {
                 this.withdrawModalOpen = false;
+            },
+
+            formatAmountInput(e) {
+                const raw = e.target.value.replace(/\D/g, '');
+                if (!raw) {
+                    this.displayAmount = '';
+                    this.form.amount = '';
+                    return;
+                }
+                const num = parseInt(raw, 10);
+                this.form.amount = num;
+                this.displayAmount = new Intl.NumberFormat('id-ID').format(num);
             },
 
             async submitWithdraw() {
@@ -140,7 +196,7 @@
 
         <!-- Header -->
         <div class="flex items-center gap-3">
-            <a href="{{ route('jastiper.dashboard') }}" class="w-9 h-9 flex items-center justify-center rounded-full bg-white border border-slate-200 shadow-sm shrink-0">
+            <a href="{{ request()->query('from') === 'profile' ? route('jastiper.profile') : route('jastiper.dashboard') }}" class="w-9 h-9 flex items-center justify-center rounded-full bg-white border border-slate-200 shadow-sm shrink-0" title="Kembali">
                 <svg class="w-4 h-4 text-slate-700" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg>
             </a>
             <div>
@@ -259,35 +315,55 @@
     </div>
 
     <!-- Modal Withdraw -->
-    <div x-show="withdrawModalOpen" x-cloak class="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-        <div @click.outside="closeWithdrawModal()" class="bg-white rounded-3xl w-full max-w-sm p-5 space-y-4">
-            <div class="flex items-center justify-between">
-                <h3 class="font-extrabold text-sm text-slate-900">Ajukan Tarik Saldo</h3>
-                <button @click="closeWithdrawModal()" class="text-slate-400 hover:text-slate-600">✕</button>
+    <div x-show="withdrawModalOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto">
+        <div @click.outside="closeWithdrawModal()" class="bg-white rounded-3xl w-full max-w-sm p-6 space-y-4 my-auto shadow-2xl border border-slate-100 max-h-[92vh] overflow-y-auto">
+            <div class="flex items-center justify-between pb-2 border-b border-slate-100">
+                <div class="flex items-center gap-2">
+                    <div class="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-xs font-black">
+                        Rp
+                    </div>
+                    <div>
+                        <h3 class="font-extrabold text-sm text-slate-900">Ajukan Tarik Saldo</h3>
+                        <p class="text-[10px] text-slate-400">Saldo aktif: <span class="font-bold text-emerald-600" x-text="formatRupiah(saldo)"></span></p>
+                    </div>
+                </div>
+                <button @click="closeWithdrawModal()" class="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-100 text-sm font-bold transition">✕</button>
             </div>
 
-            <form @submit.prevent="submitWithdraw()" class="space-y-3">
+            <form @submit.prevent="submitWithdraw()" class="space-y-3.5">
                 <div>
-                    <label class="text-[9px] font-bold text-slate-500 uppercase tracking-wide block mb-1">Jumlah (Rp)</label>
-                    <input type="number" min="1" step="1" x-model="form.amount" required class="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                    <label class="text-[9px] font-bold text-slate-500 uppercase tracking-wide block mb-1">Jumlah Nominal (Rp)</label>
+                    <div class="relative">
+                        <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-black text-slate-400">Rp</span>
+                        <input type="text" 
+                               inputmode="numeric" 
+                               :value="displayAmount" 
+                               @input="formatAmountInput($event)" 
+                               required 
+                               placeholder="Contoh: 100.000" 
+                               class="w-full border border-slate-200 rounded-xl pl-10 pr-3 py-2.5 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition">
+                    </div>
+                    <span class="text-[9px] text-slate-400 mt-1 block">Ketik nominal, titik ribuan otomatis tertata.</span>
                 </div>
                 <div>
-                    <label class="text-[9px] font-bold text-slate-500 uppercase tracking-wide block mb-1">Nama Bank</label>
-                    <input type="text" x-model="form.bank_name" required placeholder="cth. BCA" class="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                    <label class="text-[9px] font-bold text-slate-500 uppercase tracking-wide block mb-1">Nama Bank / E-Wallet</label>
+                    <input type="text" x-model="form.bank_name" required placeholder="Contoh: BCA / Mandiri / GoPay" class="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition">
                 </div>
                 <div>
                     <label class="text-[9px] font-bold text-slate-500 uppercase tracking-wide block mb-1">Nomor Rekening</label>
-                    <input type="text" x-model="form.bank_account_number" required class="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                    <input type="text" inputmode="numeric" x-model="form.bank_account_number" required placeholder="Contoh: 1234567890" class="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition">
                 </div>
                 <div>
                     <label class="text-[9px] font-bold text-slate-500 uppercase tracking-wide block mb-1">Nama Pemilik Rekening</label>
-                    <input type="text" x-model="form.bank_account_holder" required class="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                    <input type="text" x-model="form.bank_account_holder" required placeholder="Nama sesuai rekening bank" class="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition">
                 </div>
 
-                <button type="submit" :disabled="submitting" class="w-full bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-bold text-xs py-3 rounded-full uppercase tracking-wide transition">
-                    <span x-show="!submitting">Kirim Pengajuan</span>
-                    <span x-show="submitting" x-cloak>Mengirim...</span>
-                </button>
+                <div class="pt-2">
+                    <button type="submit" :disabled="submitting || !form.amount || form.amount <= 0" class="w-full bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-extrabold text-xs py-3.5 rounded-2xl uppercase tracking-wider transition shadow-sm active:scale-[0.99] cursor-pointer">
+                        <span x-show="!submitting">Kirim Pengajuan</span>
+                        <span x-show="submitting" x-cloak>Memproses...</span>
+                    </button>
+                </div>
             </form>
         </div>
     </div>

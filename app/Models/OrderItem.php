@@ -80,4 +80,10 @@ class OrderItem extends Model
 
         return asset('storage/' . ltrim($img, '/'));
     }
+
+    public function getAllocatedDeliveryFareAttribute(): float
+    {
+        $breakdown = $this->order?->getItemDeliveryFareBreakdown() ?? [];
+        return (float) ($breakdown[$this->id]['fare'] ?? 0.0);
+    }
 }

@@ -261,12 +261,50 @@ class UnifiedCartTest extends TestCase
         $this->assertNotNull($serviceOrderItem);
         $this->assertEquals(0, (int) $serviceOrderItem->estimated_price);
 
-        // Verifikasi perhitungan DP: 50% barang (30.000 + 30.000 = 60.000 -> 30.000) + full ongkir
-        $expectedDpBarang = 60000 * 0.5;
+        // Verifikasi perhitungan full payment 100%: barang (30.000 + 30.000 = 60.000) + full ongkir
+        $expectedDpBarang = 60000;
         $this->assertEquals($expectedDpBarang + $order->estimated_fare, (float) $order->downpayment_amount);
 
         // Pastikan Cart telah dikosongkan
         $this->assertCount(0, $cart->fresh()->cartItems);
+    }
+
+    public function test_checkout_via_ajax_returns_json_with_redirect_url()
+    {
+        $cart = Cart::firstOrCreate(['customer_id' => $this->customer->id]);
+        $cart->cartItems()->create([
+            'product_id' => $this->product->id,
+            'item_type' => 'catalog',
+            'category' => 'toko-kirim',
+            'name' => $this->product->name,
+            'estimated_price' => $this->product->final_price,
+            'quantity' => 1,
+        ]);
+
+        $response = $this->actingAs($this->customer, 'customer')
+            ->postJson(route('customer.cart.checkout'), [
+                'destination_address' => 'Jl. Ijen No. 10, Malang',
+                'destination_lat' => -7.9700,
+                'destination_lng' => 112.6200,
+            ]);
+
+        $response->assertStatus(200);
+        $response->assertJson([
+            'success' => true,
+            'redirect_url' => route('customer.dashboard'),
+        ]);
+
+        $this->assertCount(0, $cart->fresh()->cartItems);
+
+        // Jika dipanggil lagi saat kosong via AJAX, return status 400 dengan JSON
+        $secondResponse = $this->actingAs($this->customer, 'customer')
+            ->postJson(route('customer.cart.checkout'), []);
+
+        $secondResponse->assertStatus(400);
+        $secondResponse->assertJson([
+            'success' => false,
+            'redirect_url' => route('customer.dashboard'),
+        ]);
     }
 
     public function test_customer_can_clear_entire_cart()
@@ -404,7 +442,7 @@ class UnifiedCartTest extends TestCase
             [
                 'id' => 'cart_addr_2',
                 'label' => 'Kantor Surabaya',
-                'address' => 'Jl. Basuki Rahmat No. 10 Surabaya',
+                'address' => "Jl. Basuki Rahmat No. 10\r\nBlok AF11\r\nSurabaya",
                 'latitude' => -7.2654,
                 'longitude' => 112.7423,
                 'notes' => 'Lantai 2',
@@ -429,6 +467,8 @@ class UnifiedCartTest extends TestCase
         $response->assertSee('Tersimpan');
         $response->assertSee('Rumah Sidoarjo');
         $response->assertSee('Kantor Surabaya');
-        $response->assertSee('Perum TAS 4 Cluster Gardenia Sidoarjo');
+        $response->assertSee('selectSavedCartAddress(this)');
+        $response->assertSee('data-address-id="cart_addr_2"', false);
+        $response->assertDontSee("onclick=\"selectSavedCartAddress('cart_addr_2'", false);
     }
 }

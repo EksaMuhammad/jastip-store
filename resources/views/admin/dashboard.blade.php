@@ -38,35 +38,22 @@
                 </div>
             </div>
 
-            <!-- Date Range Selector Form -->
-            <form action="{{ route('admin.dashboard') }}" method="GET" class="flex items-center gap-2">
-                <input type="hidden" name="status_filter" value="{{ request('status_filter', 'all') }}">
-                <input type="hidden" name="category_filter" value="{{ request('category_filter', 'all') }}">
-                <input type="hidden" name="search" value="{{ request('search', '') }}">
-                
-                <div class="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
-                    <button type="submit" name="date_range" value="today" 
-                        class="px-3 py-1.5 rounded-lg text-xs font-bold transition {{ $dateFilter === 'today' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800' }}">
-                        Hari Ini
+            <!-- Quick Active Filter Badge Header & Admin Reset Tool -->
+            <div class="flex items-center gap-2">
+                <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-800 border border-slate-200 shadow-2xs">
+                    <svg class="w-3.5 h-3.5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                    <span>Periode: <strong class="text-slate-900">{{ $daysLabel }}</strong></span>
+                </span>
+
+                <!-- Tombol Kecil Reset Transaksi & Saldo (Khusus Admin) -->
+                <form action="{{ route('admin.reset-transactions') }}" method="POST" onsubmit="return confirm('⚠️ RESET SISTEM & TRANSAKSI\n\nApakah Anda yakin ingin mereset seluruh data transaksi keuangan dan riwayat pesanan?\n\n- Riwayat pesanan & chat akan dikosongkan\n- Mutasi transaksi & komisi akan dikosongkan\n- Saldo Customer diratakan Rp 500.000\n- Saldo Jastiper diratakan Rp 100.000\n- Saldo Dompet Toko disetel Rp 0\n\nTindakan ini tidak dapat dibatalkan.')">
+                    @csrf
+                    <button type="submit" class="px-2.5 py-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-200/80 hover:border-rose-200 rounded-xl transition shadow-2xs flex items-center gap-1.5" title="Reset Transaksi & Ratakan Saldo">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+                        <span class="text-[10px] font-bold hidden sm:inline">Reset Transaksi & Saldo</span>
                     </button>
-                    <button type="submit" name="date_range" value="yesterday" 
-                        class="px-3 py-1.5 rounded-lg text-xs font-bold transition {{ $dateFilter === 'yesterday' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800' }}">
-                        Kemarin
-                    </button>
-                    <button type="submit" name="date_range" value="this_week" 
-                        class="px-3 py-1.5 rounded-lg text-xs font-bold transition {{ $dateFilter === 'this_week' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800' }}">
-                        Minggu Ini
-                    </button>
-                    <button type="submit" name="date_range" value="this_month" 
-                        class="px-3 py-1.5 rounded-lg text-xs font-bold transition {{ $dateFilter === 'this_month' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800' }}">
-                        Bulan Ini
-                    </button>
-                    <button type="submit" name="date_range" value="all" 
-                        class="px-3 py-1.5 rounded-lg text-xs font-bold transition {{ $dateFilter === 'all' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800' }}">
-                        Semua
-                    </button>
-                </div>
-            </form>
+                </form>
+            </div>
         </header>
 
         <!-- Main Body Wrapper -->
@@ -77,8 +64,8 @@
                 <div>
                     <h1 class="text-2xl font-black text-slate-800 tracking-tight flex items-center gap-2">
                         Dashboard Analisis Utama
-                        <span class="text-xs px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700 font-bold capitalize">
-                            Periode: {{ str_replace('_', ' ', $dateFilter) }}
+                        <span class="text-xs px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700 font-bold">
+                            Periode: {{ $daysLabel }}
                         </span>
                     </h1>
                     <p class="text-xs text-slate-500 mt-1">Pemantauan volume pesanan, aktivitas driver/jastiper, preferensi servis, dan arus kas keuangan.</p>
@@ -88,6 +75,67 @@
                     <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                     <span>Update Terakhir: <strong class="text-slate-700 font-bold">{{ now()->format('d M Y, H:i:s') }} WIB</strong></span>
                 </div>
+            </div>
+
+            <!-- CONTROLS: FILTER PERIODE HARI DASHBOARD (PRESET + KUSTOM HARI) -->
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-3.5 lg:p-4">
+                <form action="{{ route('admin.dashboard') }}" method="GET" class="space-y-3">
+                    <!-- Retain other filters if any -->
+                    <input type="hidden" name="status_filter" value="{{ request('status_filter', 'all') }}">
+                    <input type="hidden" name="category_filter" value="{{ request('category_filter', 'all') }}">
+                    <input type="hidden" name="search" value="{{ request('search', '') }}">
+                    <input type="hidden" name="days" id="dashboard_filter_days_input" value="{{ $days }}">
+                    
+                    <div>
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 mb-2.5">
+                            <label class="text-[11px] font-black text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                                <svg class="w-3.5 h-3.5 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                                Rentang Waktu Analisis:
+                            </label>
+                            <span class="text-xs font-semibold text-slate-500">
+                                Sedang Aktif: <strong class="text-slate-900">{{ $daysLabel }}</strong> ({{ number_format($totalOrdersFiltered, 0, ',', '.') }} pesanan terfilter)
+                            </span>
+                        </div>
+
+                        <!-- Quick Selection Pills & Custom Input -->
+                        <div class="flex flex-wrap items-center gap-1.5 bg-slate-50 p-1.5 rounded-xl border border-slate-200">
+                            @foreach([
+                                'today' => 'Hari Ini',
+                                'yesterday' => 'Kemarin',
+                                'this_week' => 'Minggu Ini',
+                                '7' => '7 Hari',
+                                '14' => '14 Hari',
+                                'this_month' => 'Bulan Ini',
+                                '30' => '30 Hari',
+                                '60' => '60 Hari',
+                                '90' => '90 Hari',
+                                'all' => 'Semua Riwayat'
+                            ] as $dayVal => $dayTitle)
+                                <button type="button" 
+                                    onclick="document.getElementById('dashboard_filter_days_input').value='{{ $dayVal }}'; this.closest('form').submit();"
+                                    class="px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer {{ ($days === (string)$dayVal || ($dayVal === 'today' && in_array($days, ['today', '1']))) ? 'bg-slate-900 text-white shadow-xs' : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200/80 hover:bg-slate-100' }}">
+                                    {{ $dayTitle }}
+                                </button>
+                            @endforeach
+
+                            <!-- Custom Numeric Days Input -->
+                            <div class="flex items-center gap-1.5 ml-auto pt-1 sm:pt-0">
+                                <span class="text-[11px] font-bold text-slate-500">Kustom:</span>
+                                <input type="number" id="dashboard_custom_days_val" min="1" max="365" 
+                                    value="{{ is_numeric($days) && !in_array($days, ['1','3','7','14','30','60','90']) ? $days : '' }}" 
+                                    placeholder="Jml" 
+                                    onkeydown="if(event.key === 'Enter') { event.preventDefault(); const v = this.value; if(v && v > 0){ document.getElementById('dashboard_filter_days_input').value = v; this.closest('form').submit(); } }"
+                                    class="w-16 px-2 py-1 text-xs font-bold text-center bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400">
+                                <span class="text-[11px] font-bold text-slate-500">Hari</span>
+                                <button type="button" 
+                                    onclick="const v = document.getElementById('dashboard_custom_days_val').value; if(v && v > 0) { document.getElementById('dashboard_filter_days_input').value = v; this.closest('form').submit(); }"
+                                    class="px-3 py-1 bg-slate-800 hover:bg-slate-900 text-white text-[11px] font-bold rounded-lg transition cursor-pointer">
+                                    Terapkan
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </form>
             </div>
 
             <!-- SECTION 1: KEY PERFORMANCE INDICATORS (FINANCIAL & BUSINESS KPI) -->
@@ -164,14 +212,18 @@
                                 </span>
                             </div>
                         </div>
-                        <div class="mt-3 pt-2.5 border-t border-slate-100 grid grid-cols-2 gap-2 text-[10px]">
+                        <div class="mt-3 pt-2.5 border-t border-slate-100 grid grid-cols-3 gap-1.5 text-[10px]">
                             <div class="bg-rose-50/60 p-1.5 rounded-lg border border-rose-100">
-                                <span class="text-rose-600 font-bold block text-[9px]">Withdraw ({{ $withdrawCount }}x):</span>
-                                <strong class="text-rose-900 text-[11px]">Rp {{ number_format($cashOutWithdraws, 0, ',', '.') }}</strong>
+                                <span class="text-rose-600 font-bold block text-[9px] truncate">Withdraw ({{ $withdrawCount }}x):</span>
+                                <strong class="text-rose-900 text-[10.5px]">Rp {{ number_format($cashOutWithdraws, 0, ',', '.') }}</strong>
                             </div>
                             <div class="bg-amber-50/70 p-1.5 rounded-lg border border-amber-200/80">
-                                <span class="text-amber-700 font-bold block text-[9px]">Refund ({{ $refundCount }}x):</span>
-                                <strong class="text-amber-900 text-[11px]">Rp {{ number_format($totalRefund, 0, ',', '.') }}</strong>
+                                <span class="text-amber-700 font-bold block text-[9px] truncate">Refund ({{ $refundCount }}x):</span>
+                                <strong class="text-amber-900 text-[10.5px]">Rp {{ number_format($totalRefund, 0, ',', '.') }}</strong>
+                            </div>
+                            <div class="bg-indigo-50/70 p-1.5 rounded-lg border border-indigo-200/80">
+                                <span class="text-indigo-700 font-bold block text-[9px] truncate">Klaim Asuransi ({{ $insuranceClaimCount }}x):</span>
+                                <strong class="text-indigo-900 text-[10.5px]">Rp {{ number_format($totalInsuranceClaim, 0, ',', '.') }}</strong>
                             </div>
                         </div>
                     </div>
@@ -184,13 +236,13 @@
                                     <span class="text-[10px] font-black text-indigo-600 uppercase tracking-wider block">Posisi Kas Riil</span>
                                     <h4 class="font-extrabold text-sm text-slate-900 mt-0.5">Arus Kas Bersih (Net Flow)</h4>
                                 </div>
-                                <span class="text-[10px] {{ $netCashFlow >= 0 ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-rose-700 bg-rose-50 border-rose-200' }} border px-2 py-0.5 rounded-full font-bold shrink-0">
-                                    {{ $netCashFlow >= 0 ? 'Surplus Kas' : 'Defisit Kas' }}
+                                <span class="text-[10px] {{ $netCashFlow > 0 ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : ($netCashFlow < 0 ? 'text-rose-700 bg-rose-50 border-rose-200' : 'text-slate-700 bg-slate-100 border-slate-200') }} border px-2 py-0.5 rounded-full font-bold shrink-0">
+                                    {{ $netCashFlow > 0 ? 'Surplus Kas' : ($netCashFlow < 0 ? 'Defisit Kas' : 'Impas / Seimbang') }}
                                 </span>
                             </div>
                             <div class="mt-3">
-                                <span class="text-2xl font-black {{ $netCashFlow >= 0 ? 'text-emerald-600' : 'text-rose-600' }} tracking-tight">
-                                    {{ $netCashFlow >= 0 ? '+' : '' }}Rp {{ number_format($netCashFlow, 0, ',', '.') }}
+                                <span class="text-2xl font-black {{ $netCashFlow > 0 ? 'text-emerald-600' : ($netCashFlow < 0 ? 'text-rose-600' : 'text-slate-800') }} tracking-tight">
+                                    {{ $netCashFlow > 0 ? '+' : ($netCashFlow < 0 ? '-' : '') }}Rp {{ number_format(abs($netCashFlow), 0, ',', '.') }}
                                 </span>
                             </div>
                         </div>
@@ -337,7 +389,7 @@
                                 Rp {{ number_format($totalCashOut, 0, ',', '.') }}
                             </div>
                             <div class="text-[8px] text-rose-600 mt-0.5 truncate">
-                                Wd & Refund
+                                Wd, Refund &amp; Klaim
                             </div>
                         </div>
 
@@ -346,10 +398,10 @@
                                 <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Untung Bersih
                             </div>
                             <div class="mt-1 font-black text-emerald-800 text-xs truncate">
-                                Rp {{ number_format($platformCommissionEarned, 0, ',', '.') }}
+                                Rp {{ number_format($totalPlatformProfit, 0, ',', '.') }}
                             </div>
                             <div class="text-[8px] text-emerald-600 mt-0.5 truncate">
-                                Laba Komisi
+                                Komisi + Markup
                             </div>
                         </div>
                     </div>
@@ -483,7 +535,155 @@
                 </div>
             </div>
 
-            <!-- SECTION 4: TABEL PESANAN & ANALISIS HARIAN LENGKAP -->
+            <!-- SECTION 4: TABEL CUSTOMER AKTIF SAAT INI (STATUS BELANJA VS ON AJA) -->
+            <div id="active-customers" class="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+                <div class="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white">
+                    <div>
+                        <h2 class="font-black text-sm text-slate-800 flex items-center gap-2">
+                            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
+                            Customer Aktif Saat Ini
+                        </h2>
+                        <p class="text-[11px] text-slate-400">Daftar pelanggan yang sedang online/login, status aktivitas (sedang belanja atau online standby), serta keranjang/pesanan aktif</p>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-xs font-bold text-slate-700 bg-slate-100 px-3 py-1 rounded-xl">
+                            Total: {{ $totalActiveCustomersCount }} Customer Aktif
+                        </span>
+                        <span class="text-xs font-bold text-emerald-800 bg-emerald-100/80 border border-emerald-200 px-2.5 py-1 rounded-xl flex items-center gap-1.5">
+                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
+                            {{ $totalCustomersShopping }} Sedang Belanja
+                        </span>
+                        <span class="text-xs font-bold text-sky-800 bg-sky-100/80 border border-sky-200 px-2.5 py-1 rounded-xl flex items-center gap-1.5">
+                            <span class="w-1.5 h-1.5 rounded-full bg-sky-500"></span>
+                            {{ $totalCustomersOnlineOnly }} On Aja (Standby)
+                        </span>
+                    </div>
+                </div>
+
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-xs text-slate-600">
+                        <thead class="bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            <tr>
+                                <th class="px-5 py-3 border-b border-slate-200">Customer</th>
+                                <th class="px-5 py-3 border-b border-slate-200">Kontak</th>
+                                <th class="px-5 py-3 border-b border-slate-200">Status Aktivitas</th>
+                                <th class="px-5 py-3 border-b border-slate-200">Detail Belanja / Pesanan</th>
+                                <th class="px-5 py-3 border-b border-slate-200">Saldo JK Pay</th>
+                                <th class="px-5 py-3 border-b border-slate-200">Aktivitas Terakhir</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            @forelse($activeCustomersList as $cust)
+                            @php
+                                $hasActiveOrder = $cust->active_orders_count > 0;
+                                $hasCartItems = $cust->cart && $cust->cart->cartItems && $cust->cart->cartItems->isNotEmpty();
+                                $isShopping = $hasActiveOrder || $hasCartItems;
+                                $activeOrder = $cust->orders->first();
+                            @endphp
+                            <tr class="hover:bg-slate-50/80 transition">
+                                <!-- Kolom Customer -->
+                                <td class="px-5 py-4 whitespace-nowrap">
+                                    <div class="flex items-center gap-3">
+                                        <div class="w-8 h-8 rounded-full {{ $isShopping ? 'bg-emerald-600' : 'bg-slate-800' }} text-white font-bold flex items-center justify-center text-xs shadow-2xs">
+                                            {{ strtoupper(substr($cust->name ?: 'CU', 0, 2)) }}
+                                        </div>
+                                        <div>
+                                            <div class="font-bold text-slate-800 flex items-center gap-1.5">
+                                                <span>{{ $cust->name ?: 'Customer' }}</span>
+                                                @if($cust->is_online)
+                                                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500" title="Online Sekarang"></span>
+                                                @endif
+                                            </div>
+                                            <div class="text-[10px] text-slate-400">ID: #{{ str_pad($cust->id, 4, '0', STR_PAD_LEFT) }}</div>
+                                        </div>
+                                    </div>
+                                </td>
+
+                                <!-- Kolom Kontak -->
+                                <td class="px-5 py-4 whitespace-nowrap font-mono text-[11px] text-slate-700">
+                                    {{ $cust->phone_number }}
+                                </td>
+
+                                <!-- Kolom Status Aktivitas -->
+                                <td class="px-5 py-4 whitespace-nowrap">
+                                    @if($isShopping)
+                                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 shadow-2xs">
+                                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse"></span>
+                                            <span>Sedang Belanja</span>
+                                        </span>
+                                    @else
+                                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-sky-50 text-sky-800 border border-sky-200">
+                                            <span class="w-1.5 h-1.5 rounded-full bg-sky-500"></span>
+                                            <span>On Aja (Standby)</span>
+                                        </span>
+                                    @endif
+                                </td>
+
+                                <!-- Kolom Detail Belanja / Pesanan -->
+                                <td class="px-5 py-4 whitespace-nowrap">
+                                    @if($hasActiveOrder && $activeOrder)
+                                        <div>
+                                            <div class="flex items-center gap-1.5">
+                                                <span class="px-2 py-0.5 rounded text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                                    {{ strtoupper(str_replace('_', ' ', $activeOrder->status)) }}
+                                                </span>
+                                                <span class="font-bold text-slate-800 text-xs">#{{ $activeOrder->order_code ?: $activeOrder->id }}</span>
+                                            </div>
+                                            <div class="text-[11px] text-slate-500 truncate max-w-[240px] mt-0.5">
+                                                {{ $activeOrder->description ?: 'Pesanan aktif sedang diproses' }}
+                                            </div>
+                                        </div>
+                                    @elseif($hasCartItems)
+                                        <div>
+                                            <span class="px-2 py-0.5 rounded text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                                {{ $cust->cart->cartItems->count() }} Produk di Keranjang
+                                            </span>
+                                            <div class="text-[10px] text-slate-400 mt-0.5">
+                                                Sedang memilih produk / checkout
+                                            </div>
+                                        </div>
+                                    @else
+                                        <span class="text-slate-400 italic text-[11px]">
+                                            Tidak ada pesanan aktif (Hanya On)
+                                        </span>
+                                    @endif
+                                </td>
+
+                                <!-- Kolom Saldo JK Pay -->
+                                <td class="px-5 py-4 whitespace-nowrap">
+                                    <span class="font-bold text-slate-800 text-xs">
+                                        Rp {{ number_format($cust->wallet->balance ?? 0, 0, ',', '.') }}
+                                    </span>
+                                </td>
+
+                                <!-- Kolom Aktivitas Terakhir -->
+                                <td class="px-5 py-4 whitespace-nowrap text-slate-500 text-[11px]">
+                                    @if($cust->last_active_at)
+                                        <div class="font-medium text-slate-700">
+                                            {{ $cust->last_active_at->diffForHumans() }}
+                                        </div>
+                                        <div class="text-[9px] text-slate-400">
+                                            {{ $cust->last_active_at->format('H:i:s') }} WIB
+                                        </div>
+                                    @else
+                                        <span class="text-slate-400">Hari ini</span>
+                                    @endif
+                                </td>
+                            </tr>
+                            @empty
+                            <tr>
+                                <td colspan="6" class="px-5 py-8 text-center text-slate-400">
+                                    Saat ini belum ada customer yang login atau aktif.
+                                </td>
+                            </tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- SECTION 5: TABEL PESANAN & ANALISIS HARIAN LENGKAP -->
             <div class="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
                 <div class="p-5 border-b border-slate-100">
                     <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -494,6 +694,7 @@
 
                         <!-- Search & Filter Form -->
                         <form action="{{ route('admin.dashboard') }}" method="GET" class="flex flex-wrap items-center gap-2">
+                            <input type="hidden" name="days" value="{{ $days }}">
                             <input type="hidden" name="date_range" value="{{ $dateFilter }}">
 
                             <!-- Status Filter -->
@@ -530,7 +731,7 @@
                             </button>
                             
                             @if(request()->hasAny(['search', 'status_filter', 'category_filter']))
-                            <a href="{{ route('admin.dashboard', ['date_range' => $dateFilter]) }}" class="text-xs font-semibold text-slate-600 hover:text-slate-900 hover:underline px-2 py-2">
+                            <a href="{{ route('admin.dashboard', ['days' => $days]) }}" class="text-xs font-semibold text-slate-600 hover:text-slate-900 hover:underline px-2 py-2">
                                 Reset
                             </a>
                             @endif
@@ -574,8 +775,26 @@
                                         {{ str_replace('-', ' ', $order->category) }}
                                     </span>
                                 </td>
-                                <td class="px-5 py-4 whitespace-nowrap font-black text-rose-600">
-                                    Rp {{ number_format($order->agreed_fare ?? $order->estimated_fare, 0, ',', '.') }}
+                                <td class="px-5 py-4 whitespace-nowrap">
+                                    @php
+                                        $paidAmount = (float) $order->payments->where('status', 'lunas')->sum('amount');
+                                        $fareAmount = (float) ($order->agreed_fare ?? $order->estimated_fare);
+                                        $totalTransactionAmount = $paidAmount > 0
+                                            ? $paidAmount
+                                            : (float) (($order->downpayment_amount && $order->downpayment_amount > 0) ? $order->downpayment_amount : $fareAmount);
+                                    @endphp
+                                    <div class="font-black text-rose-600">
+                                        Rp {{ number_format($totalTransactionAmount, 0, ',', '.') }}
+                                    </div>
+                                    <div class="text-[10px] text-slate-500 mt-0.5">
+                                        Ongkir: Rp {{ number_format($fareAmount, 0, ',', '.') }}
+                                        @if($paidAmount > 0)
+                                            <span class="text-emerald-600 font-bold">• Lunas</span>
+                                        @endif
+                                        @if($order->insurance_claimed && $order->insurance_claim_amount > 0)
+                                            <span class="text-indigo-600 font-bold">• Klaim Asuransi: Rp {{ number_format((float) $order->insurance_claim_amount, 0, ',', '.') }}</span>
+                                        @endif
+                                    </div>
                                 </td>
                                 <td class="px-5 py-4 whitespace-nowrap">
                                     @php
@@ -650,153 +869,6 @@
                 </div>
                 @endif
             </div>
-            <!-- SECTION 5: RINGKASAN BUKU BESAR MUTASI & AKSES MASTER DATA -->
-            <div id="master-mutasi" class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden scroll-mt-24">
-                
-                <!-- Section Header -->
-                <div class="p-6 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-50/50">
-                    <div>
-                        <div class="flex items-center gap-2.5 mb-1">
-                            <span class="w-8 h-8 rounded-xl bg-slate-900 text-white flex items-center justify-center font-bold text-xs">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"></path></svg>
-                            </span>
-                            <h2 class="text-lg font-bold text-slate-900 tracking-tight">Ringkasan Mutasi Keuangan & Buku Besar (Ledger)</h2>
-                            <span class="text-[10px] px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold uppercase tracking-wider font-mono border border-slate-200">
-                                Transparansi Arus Kas
-                            </span>
-                        </div>
-                        <p class="text-xs text-slate-500">Rekapitulasi total mutasi kredit & debit saldo dompet digital platform. Untuk audit transaksi detail per pengguna, silakan buka halaman Master Data Mutasi.</p>
-                    </div>
-
-                    <div class="flex items-center gap-2">
-                        <a href="{{ route('admin.mutations.index') }}" class="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition shadow-sm flex items-center gap-2">
-                            <span>Buka Master Data Mutasi Lengkap</span>
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
-                        </a>
-                    </div>
-                </div>
-
-                <!-- Ledger KPI Cards -->
-                <div class="p-6">
-                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-                        <div class="bg-emerald-50/50 rounded-xl border border-emerald-100 p-4">
-                            <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-100/70 px-2 py-0.5 rounded-full">
-                                Total Kredit (Uang Masuk Saldo)
-                            </span>
-                            <h4 class="text-xl font-black text-emerald-700 mt-2">
-                                Rp {{ number_format($mutationTotalKredit, 0, ',', '.') }}
-                            </h4>
-                            <p class="text-[11px] text-slate-500 mt-1">Akumulasi seluruh mutasi kredit (top-up, transfer saldo masuk)</p>
-                        </div>
-
-                        <div class="bg-rose-50/50 rounded-xl border border-rose-100 p-4">
-                            <span class="text-[10px] font-bold uppercase tracking-wider text-rose-700 bg-rose-100/70 px-2 py-0.5 rounded-full">
-                                Total Debit (Uang Keluar Saldo)
-                            </span>
-                            <h4 class="text-xl font-black text-rose-700 mt-2">
-                                Rp {{ number_format($mutationTotalDebit, 0, ',', '.') }}
-                            </h4>
-                            <p class="text-[11px] text-slate-500 mt-1">Akumulasi seluruh mutasi debit (bayar belanja, withdraw)</p>
-                        </div>
-
-                        <div class="bg-slate-50 rounded-xl border border-slate-200 p-4">
-                            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-700 bg-white px-2 py-0.5 rounded-full border border-slate-200">
-                                Total Baris Mutasi
-                            </span>
-                            <h4 class="text-xl font-black text-slate-900 mt-2">
-                                {{ number_format($mutationTotalCount, 0, ',', '.') }} <span class="text-xs font-semibold text-slate-500">catatan</span>
-                            </h4>
-                            <p class="text-[11px] text-slate-500 mt-1">Seluruh log mutasi tercatat aman di database dengan integritas audit</p>
-                        </div>
-
-                        <div class="bg-indigo-50/50 rounded-xl border border-indigo-100 p-4">
-                            <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-700 bg-indigo-100/70 px-2 py-0.5 rounded-full">
-                                Posisi Net Mutasi
-                            </span>
-                            <h4 class="text-xl font-black {{ $mutationNet >= 0 ? 'text-indigo-700' : 'text-rose-700' }} mt-2">
-                                {{ $mutationNet >= 0 ? '+' : '' }}Rp {{ number_format($mutationNet, 0, ',', '.') }}
-                            </h4>
-                            <p class="text-[11px] text-slate-500 mt-1">Selisih total kredit terhadap debit di ekosistem saldo</p>
-                        </div>
-                    </div>
-
-                    <!-- Dana Asuransi & Talangan Card -->
-                    <div class="mb-6 p-4 rounded-xl border {{ $insurancePool['is_deficit'] ? 'bg-rose-50/70 border-rose-200' : 'bg-amber-50/60 border-amber-200' }} flex flex-col md:flex-row md:items-center justify-between gap-3">
-                        <div class="flex items-center gap-3">
-                            <span class="text-2xl">🛡️</span>
-                            <div>
-                                <div class="flex items-center gap-2">
-                                    <h4 class="font-extrabold text-xs sm:text-sm text-slate-900">Kas & Pool Dana Asuransi Barang (Talangan Platform)</h4>
-                                    @if($insurancePool['is_deficit'])
-                                        <span class="px-2 py-0.5 rounded-full text-[9px] font-black bg-rose-600 text-white animate-pulse">DEFISIT / PLATFORM NOMBOKI</span>
-                                    @else
-                                        <span class="px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-600 text-white">SURPLUS KAS</span>
-                                    @endif
-                                </div>
-                                <p class="text-[11px] text-slate-600 mt-0.5">
-                                    Premi Masuk: <strong class="text-emerald-700">Rp {{ number_format($insurancePool['total_premi_all_time'], 0, ',', '.') }}</strong> | 
-                                    Klaim Keluar: <strong class="text-rose-600">Rp {{ number_format($insurancePool['total_klaim_all_time'], 0, ',', '.') }}</strong> | 
-                                    Saldo Bersih: <strong class="{{ $insurancePool['is_deficit'] ? 'text-rose-600' : 'text-emerald-700' }}">{{ $insurancePool['net_pool_all_time'] >= 0 ? '+' : '' }}Rp {{ number_format($insurancePool['net_pool_all_time'], 0, ',', '.') }}</strong> | 
-                                    Piutang Jastiper Minus: <strong class="text-amber-800">Rp {{ number_format($insurancePool['total_jastiper_debt'], 0, ',', '.') }}</strong>
-                                </p>
-                            </div>
-                        </div>
-                        <a href="{{ route('admin.mutations.index') }}" class="px-3.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-bold transition shrink-0 shadow-2xs flex items-center gap-1.5">
-                            <span>Audit Kas Asuransi</span>
-                            <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
-                        </a>
-                    </div>
-
-                    <!-- Margin Markup Toko & Komisi Platform -->
-                    <div class="mb-6 p-4 rounded-xl border bg-emerald-50/60 border-emerald-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
-                        <div class="flex items-center gap-3">
-                            <span class="text-2xl">🏷️</span>
-                            <div>
-                                <div class="flex items-center gap-2">
-                                    <h4 class="font-extrabold text-xs sm:text-sm text-slate-900">Pendapatan Platform: Komisi Ongkir & Margin Markup Toko</h4>
-                                    <span class="px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-600 text-white">LABA AKTIF</span>
-                                </div>
-                                <p class="text-[11px] text-slate-600 mt-0.5">
-                                    Komisi Ongkir: <strong class="text-emerald-700">Rp {{ number_format($platformCommissionEarned, 0, ',', '.') }}</strong> | 
-                                    Margin Markup Toko (HPP): <strong class="text-emerald-700">Rp {{ number_format($itemMarkupProfit, 0, ',', '.') }}</strong> | 
-                                    Total Keuntungan Bersih: <strong class="text-emerald-700">Rp {{ number_format($totalPlatformProfit, 0, ',', '.') }}</strong>
-                                </p>
-                            </div>
-                        </div>
-                        <a href="{{ route('admin.settings.tariffs') }}" class="px-3.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-bold transition shrink-0 shadow-2xs flex items-center gap-1.5">
-                            <span>Atur Tarif & % Markup</span>
-                            <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
-                        </a>
-                    </div>
-
-                    <!-- Quick Navigation & Tips Card -->
-                    <div class="p-5 rounded-xl bg-gradient-to-r from-slate-900 to-slate-800 text-white flex flex-col md:flex-row md:items-center justify-between gap-4">
-                        <div class="space-y-1">
-                            <div class="flex items-center gap-2">
-                                <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
-                                <h3 class="text-xs font-bold text-white uppercase tracking-wider">Pusat Audit Finansial & Operasional</h3>
-                            </div>
-                            <p class="text-xs text-slate-350 max-w-2xl leading-relaxed">
-                                Tabel mutasi detail dipusatkan di halaman Master Data Mutasi agar dashboard utama tetap ringan, cepat, dan fokus pada analitik performa. Di halaman master data, Anda dapat melakukan pencarian detail nama / no HP, audit timestamp, serta filter kategori sumber transaksi.
-                            </p>
-                        </div>
-                        <div class="flex flex-wrap items-center gap-2.5 shrink-0">
-                            <a href="{{ route('admin.withdraws') }}" class="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white transition flex items-center gap-1.5">
-                                <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z"></path></svg>
-                                Approval Withdraw
-                            </a>
-                            <a href="{{ route('admin.payments') }}" class="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white transition flex items-center gap-1.5">
-                                <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-                                Approval Top-up
-                            </a>
-                            <a href="{{ route('admin.mutations.index') }}" class="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-xs transition shadow-xs flex items-center gap-1.5">
-                                <span>Buka Master Mutasi</span>
-                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
-                            </a>
-                        </div>
-                    </div>
-                </div>
-            </div>
 
         </main>
         
@@ -834,9 +906,6 @@
                 <a href="{{ route('admin.payments') }}" class="flex items-center justify-between px-3 py-2.5 rounded-xl text-slate-400 hover:text-white font-medium text-xs">
                     <span>Verifikasi Pembayaran</span>
                 </a>
-                <button onclick="showMaintenanceToast(event); toggleMobileSidebar()" class="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-slate-400 hover:text-white font-medium text-xs text-left cursor-pointer">
-                    <span>Kelola Wilayah</span>
-                </button>
                 <a href="{{ route('admin.merchants.index') }}" class="flex items-center justify-between px-3 py-2.5 rounded-xl text-slate-400 hover:text-white font-medium text-xs">
                     <span>Kelola Merchant</span>
                 </a>
@@ -941,12 +1010,12 @@
 
                 const cashIn = {{ (float)$totalCashIn }};
                 const cashOut = {{ (float)$totalCashOut }};
-                const commission = {{ (float)$platformCommissionEarned }};
+                const commission = {{ (float)$totalPlatformProfit }};
 
                 new Chart(ctx, {
                     type: 'bar',
                     data: {
-                        labels: ['Uang Masuk', 'Uang Keluar', 'Komisi App'],
+                        labels: ['Uang Masuk', 'Uang Keluar', 'Laba Platform'],
                         datasets: [{
                             label: 'Nominal (Rp)',
                             data: [cashIn, cashOut, commission],

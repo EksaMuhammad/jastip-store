@@ -18,6 +18,33 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Pencarian Jastiper & Expiration
+    |--------------------------------------------------------------------------
+    |
+    | Batas waktu pencarian jastiper sebelum pesanan yang belum deal otomatis
+    | kedaluwarsa / dibatalkan oleh sistem. Default 60 menit (1 jam).
+    |
+    */
+    'order_search' => [
+        'timeout_minutes' => env('JASTIP_SEARCH_TIMEOUT_MINUTES', 60),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Batas Waktu Persiapan Belanja Jastiper (Order Diproses)
+    |--------------------------------------------------------------------------
+    |
+    | Batas waktu sejak order dibayar dan masuk status 'diproses' sebelum
+    | otomatis dibatalkan sistem jika jastiper tidak kunjung update status
+    | ambil barang (default 60 menit / 1 jam).
+    |
+    */
+    'order_processing' => [
+        'timeout_minutes' => env('JASTIP_PROCESSING_TIMEOUT_MINUTES', 60),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Komisi
     |--------------------------------------------------------------------------
     |

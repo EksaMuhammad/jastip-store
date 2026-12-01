@@ -14,18 +14,24 @@
     // Helper toast ringan, pakai #toast-container yang sudah disediakan layouts.support
     function jastiperNotify(message, success = true) {
         if (typeof window.jastiperNotify === 'function') {
-            window.jastiperNotify(message, success);
+            window.jastiperNotify(message, success === true);
             return;
         }
         const container = document.getElementById('toast-container');
         if (!container) { alert(message); return; }
 
+        const isSuccess = (success === true);
+        let safeMessage = String(message || '');
+        if (safeMessage.toLowerCase().includes('csrf') || safeMessage.toLowerCase().includes('token mismatch')) {
+            safeMessage = 'Sesi Anda telah kedaluwarsa. Silakan muat ulang halaman.';
+        }
+
         const toast = document.createElement('div');
         toast.className = "pointer-events-auto bg-slate-900 text-white border-2 border-slate-900 p-4 rounded-sm flex items-center gap-3 animate-toast-slide-in text-xs font-bold tracking-wide transform transition-all duration-300"
-            + (success ? " shadow-[4px_4px_0px_0px_rgba(16,185,129,1)]" : " shadow-[4px_4px_0px_0px_rgba(244,63,94,1)]");
+            + (isSuccess ? " shadow-[4px_4px_0px_0px_rgba(16,185,129,1)]" : " shadow-[4px_4px_0px_0px_rgba(244,63,94,1)]");
         toast.innerHTML = `
-            <span class="text-base">${success ? '✅' : '⚠️'}</span>
-            <div><p class="font-sans font-semibold text-slate-100 normal-case">${message}</p></div>
+            <span class="text-base">${isSuccess ? '✅' : '⚠️'}</span>
+            <div><p class="font-sans font-semibold text-slate-100 normal-case">${safeMessage}</p></div>
         `;
         container.appendChild(toast);
         setTimeout(() => {
@@ -43,32 +49,318 @@
         return {
             online: config.online,
             verified: config.verified,
+            isCheckin: config.isCheckin,
+            checkinLocation: config.checkinLocation,
+            gpsEnabled: true,
+            gpsChecking: false,
+            gpsErrorMsg: null,
+            gpsRetryHandle: null,
             category: '',
             orders: [],
             selected: [],
             orderPrices: {},
             loading: false,
+            checkoutLoading: false,
+            checkinLoading: false,
             initialFeedLoaded: false,
             feedMessage: null,
             pollHandle: null,
             feedUrl: config.feedUrl,
             offerUrlTemplate: config.offerUrlTemplate,
             multiOfferUrl: config.multiOfferUrl,
+            gpsStatusUrl: config.gpsStatusUrl,
             csrfToken: config.csrfToken,
 
+            async submitCheckin() {
+                if (this.checkinLoading) return;
+                this.checkinLoading = true;
+
+                const doSubmit = async (lat, lng) => {
+                    const form = document.getElementById('form-jastiper-checkin');
+                    if (!form) {
+                        this.checkinLoading = false;
+                        return;
+                    }
+
+                    const latEl = document.getElementById('checkin_lat');
+                    const lngEl = document.getElementById('checkin_lng');
+                    if (lat && lng) {
+                        if (latEl) latEl.value = lat;
+                        if (lngEl) lngEl.value = lng;
+                    }
+
+                    const formData = new FormData(form);
+
+                    try {
+                        const res = await fetch(form.action, {
+                            method: 'POST',
+                            headers: {
+                                'X-CSRF-TOKEN': this.csrfToken,
+                                'Accept': 'application/json',
+                                'X-Requested-With': 'XMLHttpRequest'
+                            },
+                            body: formData
+                        });
+
+                        if (res.status === 419) {
+                            window.location.reload();
+                            return;
+                        }
+
+                        const data = await res.json().catch(() => null);
+                        if (res.ok && data && data.success) {
+                            this.isCheckin = true;
+                            this.checkinLocation = data.checkin_location || '';
+                            window.jastiperNotify(data.message || 'Check-in berhasil!', true);
+                            setTimeout(() => window.location.reload(), 600);
+                        } else if (data && data.message) {
+                            window.jastiperNotify('⚠️ ' + data.message, false);
+                            this.checkinLoading = false;
+                        } else {
+                            form.submit();
+                        }
+                    } catch (err) {
+                        console.warn('AJAX checkin fallback to form submit:', err);
+                        form.submit();
+                    }
+                };
+
+                // 1. Cek apakah koordinat GPS sudah tersedia di window.jastiperCurrentGps
+                if (window.jastiperCurrentGps && window.jastiperCurrentGps.lat && window.jastiperCurrentGps.lng) {
+                    await doSubmit(window.jastiperCurrentGps.lat, window.jastiperCurrentGps.lng);
+                    return;
+                }
+
+                // 2. Cek apakah input hidden sudah memiliki nilai valid
+                const existingLat = parseFloat(document.getElementById('checkin_lat')?.value);
+                const existingLng = parseFloat(document.getElementById('checkin_lng')?.value);
+                if (!isNaN(existingLat) && !isNaN(existingLng) && existingLat !== 0 && existingLng !== 0) {
+                    await doSubmit(existingLat, existingLng);
+                    return;
+                }
+
+                // 3. Jika belum ada, minta GPS langsung ke browser
+                if (!navigator.geolocation) {
+                    this.checkinLoading = false;
+                    window.jastiperNotify('⚠️ Browser tidak mendukung GPS. Harap buka di browser dengan akses lokasi.', false);
+                    return;
+                }
+
+                navigator.geolocation.getCurrentPosition(
+                    async (pos) => {
+                        const lat = pos.coords.latitude;
+                        const lng = pos.coords.longitude;
+                        window.jastiperCurrentGps = { lat, lng };
+                        await doSubmit(lat, lng);
+                    },
+                    (err) => {
+                        this.checkinLoading = false;
+                        console.warn('GPS error / denied:', err.message);
+                        window.jastiperNotify('⚠️ Lokasi GPS tidak dapat diakses. Mohon izinkan akses lokasi (GPS) di HP Anda agar titik check-in akurat.', false);
+                    },
+                    { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+                );
+            },
+
+            async submitCheckout() {
+                if (this.checkoutLoading) return;
+                this.checkoutLoading = true;
+                try {
+                    const form = document.getElementById('form-jastiper-checkout');
+                    if (!form) return;
+                    const formData = new FormData(form);
+                    const res = await fetch(form.action, {
+                        method: 'POST',
+                        headers: {
+                            'X-CSRF-TOKEN': this.csrfToken,
+                            'Accept': 'application/json',
+                            'X-Requested-With': 'XMLHttpRequest'
+                        },
+                        body: formData
+                    });
+                    if (res.status === 419) {
+                        window.location.reload();
+                        return;
+                    }
+                    const data = await res.json().catch(() => null);
+                    this.isCheckin = false;
+                    this.checkinLocation = null;
+                    window.jastiperNotify(data?.message || 'Anda berhasil check-out.', true);
+                    setTimeout(() => window.location.reload(), 800);
+                } catch (e) {
+                    console.warn('Checkout fallback to submit:', e);
+                    document.getElementById('form-jastiper-checkout')?.submit();
+                } finally {
+                    this.checkoutLoading = false;
+                }
+            },
+
             init() {
+                // Sinkronisasi status GPS & pemulihan otomatis saat GPS dinyalakan
+                window.addEventListener('gps-status-changed', async (e) => {
+                    if (e.detail && e.detail.isTimeout) {
+                        // Timeout pencarian GPS bersifat sementara, jangan matikan check-in
+                        return;
+                    }
+
+                    const wasDisabled = !this.gpsEnabled;
+                    this.gpsEnabled = !!e.detail.enabled;
+                    this.gpsErrorMsg = e.detail.error || null;
+
+                    if (this.gpsEnabled) {
+                        if (wasDisabled) {
+                            window.jastiperNotify('✅ GPS HP aktif kembali. Status Anda ONLINE.', true);
+                            await this.syncGpsToServer(true, e.detail.coords);
+                            if (this.verified) {
+                                this.online = true;
+                                this.fetchFeed();
+                            }
+                        }
+                        if (this.gpsRetryHandle) {
+                            clearInterval(this.gpsRetryHandle);
+                            this.gpsRetryHandle = null;
+                        }
+                    } else {
+                        // GPS MATI: Otomatis lepas check-in di server & ubah status ke offline
+                        this.online = false;
+                        this.isCheckin = false;
+                        this.checkinLocation = null;
+                        await this.syncGpsToServer(false);
+
+                        // Mulai polling cek ulang jika GPS mati agar otomatis pulih saat user menyalakan GPS di HP
+                        if (!this.gpsRetryHandle) {
+                            this.gpsRetryHandle = setInterval(() => {
+                                if (!this.gpsEnabled && !document.hidden) {
+                                    this.checkGps(false);
+                                }
+                            }, 5000);
+                        }
+                    }
+                });
+
+                // Cek GPS pertama kali saat halaman dimuat
+                this.checkGps(false);
+
                 if (this.verified && this.online) {
                     this.fetchFeed();
                 }
 
                 this.pollHandle = setInterval(() => {
+                    // Jeda polling saat aplikasi diminimalkan / layar mati
+                    if (document.hidden) return;
+
                     if (this.verified && this.online) {
                         this.fetchFeed(true);
                     }
-                }, 8000);
+                }, 4000); // Polling tiap 4 detik agar status pembayaran lunas & pesanan baru terdeteksi seketika
+
+                // Langsung perbarui data seketika saat user kembali membuka aplikasi
+                document.addEventListener('visibilitychange', () => {
+                    if (!document.hidden && this.verified && this.online) {
+                        this.checkGps(false);
+                        this.fetchFeed(true);
+                    }
+                });
+            },
+
+            async syncGpsToServer(active, coords = null) {
+                try {
+                    const body = { gps_active: active };
+                    if (coords && coords.lat && coords.lng) {
+                        body.lat = coords.lat;
+                        body.lng = coords.lng;
+                    }
+                    const res = await fetch(this.gpsStatusUrl, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-CSRF-TOKEN': this.csrfToken,
+                            'Accept': 'application/json'
+                        },
+                        body: JSON.stringify(body)
+                    });
+                    if (res.ok) {
+                        const data = await res.json();
+                        this.online = data.work_status !== 'offline';
+                        this.isCheckin = !!data.is_checked_in;
+                        if (!active && data.auto_checked_out) {
+                            this.isCheckin = false;
+                            this.checkinLocation = null;
+                            window.jastiperNotify('⚠️ ' + data.message, false);
+                        }
+                    }
+                } catch (err) {
+                    console.warn('GPS sync error:', err);
+                }
+            },
+
+            checkGps(manual = false) {
+                if (this.gpsChecking && !manual) return;
+                this.gpsChecking = true;
+
+                if (!navigator.geolocation) {
+                    this.gpsChecking = false;
+                    this.gpsEnabled = false;
+                    this.gpsErrorMsg = 'Browser atau perangkat Anda tidak mendukung Geolocation GPS.';
+                    return;
+                }
+
+                navigator.geolocation.getCurrentPosition(
+                    (pos) => {
+                        this.gpsChecking = false;
+                        const lat = pos.coords.latitude;
+                        const lng = pos.coords.longitude;
+                        window.jastiperCurrentGps = { lat, lng };
+
+                        const latEl = document.getElementById('checkin_lat');
+                        const lngEl = document.getElementById('checkin_lng');
+                        if (latEl && lngEl) {
+                            latEl.value = lat;
+                            lngEl.value = lng;
+                        }
+
+                        window.dispatchEvent(new CustomEvent('gps-status-changed', {
+                            detail: { enabled: true, coords: { lat, lng } }
+                        }));
+
+                        if (manual) {
+                            window.jastiperNotify('✅ GPS HP aktif & titik lokasi terdeteksi!', true);
+                        }
+                    },
+                    (err) => {
+                        this.gpsChecking = false;
+                        let msg = 'Sinyal GPS tidak aktif atau belum diizinkan.';
+                        let isTimeout = false;
+                        if (err && err.code === 1) {
+                            msg = 'Akses lokasi ditolak. Harap izinkan akses lokasi di browser HP Anda.';
+                        } else if (err && err.code === 2) {
+                            msg = 'GPS di HP Anda tidak aktif / dimatikan. Harap nyalakan Lokasi di HP.';
+                        } else if (err && err.code === 3) {
+                            msg = 'Pencarian sinyal GPS timeout. Menunggu sinyal lokasi...';
+                            isTimeout = true;
+                        }
+                        this.gpsErrorMsg = msg;
+
+                        if (!isTimeout) {
+                            window.dispatchEvent(new CustomEvent('gps-status-changed', {
+                                detail: { enabled: false, error: msg, isTimeout: false }
+                            }));
+                        }
+
+                        if (manual) {
+                            window.jastiperNotify('⚠️ ' + msg, false);
+                        }
+                    },
+                    { enableHighAccuracy: true, timeout: 8000, maximumAge: 15000 }
+                );
             },
 
             async fetchFeed(silent = false) {
+                if (!this.online) {
+                    if (!silent) this.loading = false;
+                    return;
+                }
+
                 if (!silent) this.loading = true;
 
                 try {
@@ -77,11 +369,29 @@
                     if (this.category) {
                         url.searchParams.set('category', this.category);
                     }
+                    const now = Date.now();
+                    if (window.jastiperCurrentGps && window.jastiperCurrentGps.lat && (now - (window.lastGeofenceCheckAt || 0) >= 180000)) {
+                        url.searchParams.set('lat', window.jastiperCurrentGps.lat);
+                        url.searchParams.set('lng', window.jastiperCurrentGps.lng);
+                        window.lastGeofenceCheckAt = now;
+                    }
 
                     const res = await fetch(url.toString(), {
                         headers: { 'Accept': 'application/json' },
                     });
                     const data = await res.json();
+
+                    if (data.csrf_token) {
+                        this.csrfToken = data.csrf_token;
+                        const metaCsrf = document.querySelector('meta[name="csrf-token"]');
+                        if (metaCsrf) metaCsrf.setAttribute('content', data.csrf_token);
+                    }
+
+                    if (data.auto_checked_out) {
+                        window.jastiperNotify(data.auto_checked_out_message || 'Check-in otomatis dinonaktifkan karena Anda telah berpindah keluar wilayah.', false);
+                        setTimeout(() => window.location.reload(), 1500);
+                        return;
+                    }
 
                     this.orders = data.orders || [];
                     this.feedMessage = data.message;
@@ -93,6 +403,97 @@
                             this.orderPrices[o.id] = o.my_offer_price ?? o.estimated_fare;
                         }
                     });
+
+                    // Sinkronisasi Pesanan Booking Langsung (Direct Orders): hapus dari layar jika sudah dibatalkan
+                    if (data.direct_order_ids !== undefined) {
+                        const directCards = document.querySelectorAll('[id^="direct-order-"]');
+                        directCards.forEach(card => {
+                            const orderId = parseInt(card.id.replace('direct-order-', ''));
+                            if (!data.direct_order_ids.includes(orderId)) {
+                                card.style.transition = 'opacity 0.4s ease, transform 0.4s ease';
+                                card.style.opacity = '0';
+                                card.style.transform = 'scale(0.95)';
+                                setTimeout(() => {
+                                    card.remove();
+                                    const remaining = document.querySelectorAll('[id^="direct-order-"]');
+                                    if (remaining.length === 0) {
+                                        const sec = document.getElementById('direct-orders-section');
+                                        if (sec) sec.remove();
+                                    }
+                                }, 400);
+                            }
+                        });
+                    }
+
+                    // Sinkronisasi Pesanan Aktif (Active Orders): deteksi pembayaran lunas & perubahan status
+                    let shouldReloadActive = false;
+                    if (data.active_orders && Array.isArray(data.active_orders)) {
+                        data.active_orders.forEach(ao => {
+                            const card = document.getElementById('active-order-' + ao.id);
+                            if (card) {
+                                const currentStatus = card.getAttribute('data-status');
+                                if (currentStatus && currentStatus !== ao.status) {
+                                    shouldReloadActive = true;
+                                    if (currentStatus === 'menunggu_pembayaran' && ao.status === 'diproses') {
+                                        window.jastiperNotify(`💰 Pembayaran untuk "${ao.description || 'Pesanan'}" telah DITERIMA! Silakan mulai belanja. 🎉`, true);
+                                    } else {
+                                        window.jastiperNotify(`Status pesanan "${ao.description || 'Pesanan'}" diperbarui: ${ao.status}.`, true);
+                                    }
+                                }
+                            } else {
+                                // Ada pesanan aktif baru yang belum ada di layar
+                                shouldReloadActive = true;
+                                window.jastiperNotify(`📦 Pesanan aktif baru ditambahkan!`, true);
+                            }
+                        });
+
+                        const activeCards = document.querySelectorAll('[id^="active-order-"]');
+                        activeCards.forEach(card => {
+                            const orderId = parseInt(card.id.replace('active-order-', ''));
+                            if (data.active_order_ids && !data.active_order_ids.includes(orderId)) {
+                                card.style.transition = 'opacity 0.4s ease, transform 0.4s ease';
+                                card.style.opacity = '0';
+                                card.style.transform = 'scale(0.95)';
+                                setTimeout(() => {
+                                    card.remove();
+                                    const remaining = document.querySelectorAll('[id^="active-order-"]');
+                                    if (remaining.length === 0) {
+                                        const sec = document.getElementById('active-orders-section');
+                                        if (sec) sec.remove();
+                                    }
+                                }, 400);
+                            }
+                        });
+                    }
+
+                    if (data.direct_order_ids && Array.isArray(data.direct_order_ids)) {
+                        const displayedDirectIds = Array.from(document.querySelectorAll('[id^="direct-order-"]')).map(c => parseInt(c.id.replace('direct-order-', '')));
+                        const hasNewDirect = data.direct_order_ids.some(id => !displayedDirectIds.includes(id));
+                        if (hasNewDirect) {
+                            shouldReloadActive = true;
+                            window.jastiperNotify(`🔔 Ada Booking Langsung baru khusus untuk Anda!`, true);
+                        }
+                    }
+
+                    if (shouldReloadActive) {
+                        setTimeout(() => window.location.reload(), 1200);
+                        return;
+                    }
+
+                    // Notifikasi jika ada pesanan yang dibatalkan oleh customer
+                    if (data.cancelled_orders && data.cancelled_orders.length > 0) {
+                        let notifiedCancelled = JSON.parse(localStorage.getItem('jastiper_notified_cancelled') || '[]');
+                        data.cancelled_orders.forEach(c => {
+                            if (!notifiedCancelled.includes(c.id)) {
+                                jastiperNotify(`⚠️ Pesanan "${c.description || 'Jastip'}" telah DIBATALKAN oleh pelanggan.`, false);
+                                notifiedCancelled.push(c.id);
+                            }
+                        });
+                        if (notifiedCancelled.length > 50) {
+                            notifiedCancelled = notifiedCancelled.slice(notifiedCancelled.length - 50);
+                        }
+                        localStorage.setItem('jastiper_notified_cancelled', JSON.stringify(notifiedCancelled));
+                    }
 
                     const recentOffers = data.recent_offers || [];
                     let notifiedIds = JSON.parse(localStorage.getItem('jastiper_notified_offers') || '[]');
@@ -114,6 +515,26 @@
                         notifiedIds = notifiedIds.slice(notifiedIds.length - 50);
                     }
                     localStorage.setItem('jastiper_notified_offers', JSON.stringify(notifiedIds));
+
+                    // Notifikasi Pesan Chat Baru dari Customer
+                    if (data.unread_chats && data.unread_chats.length > 0) {
+                        let notifiedChatIds = JSON.parse(localStorage.getItem('jastiper_notified_chats') || '[]');
+                        data.unread_chats.forEach(c => {
+                            if (!notifiedChatIds.includes(c.id)) {
+                                jastiperNotify(`💬 Chat baru dari ${c.customer_name}: "${c.message}"`, true);
+                                notifiedChatIds.push(c.id);
+                            }
+                        });
+                        if (notifiedChatIds.length > 50) {
+                            notifiedChatIds = notifiedChatIds.slice(notifiedChatIds.length - 50);
+                        }
+                        localStorage.setItem('jastiper_notified_chats', JSON.stringify(notifiedChatIds));
+                    }
+
+                    // Sinkronisasi lonceng notifikasi secara real-time via poller global
+                    if (typeof window.__fetchJastiperNotifs === 'function') {
+                        window.__fetchJastiperNotifs(true);
+                    }
 
                     if (shouldReload) {
                         setTimeout(() => window.location.reload(), 2500);
@@ -147,19 +568,76 @@
                 try {
                     const path = new URL(this.offerUrlTemplate.replace('__ID__', orderId), window.location.origin).pathname;
                     const url = new URL(path, window.location.origin);
-                    const res = await fetch(url.toString(), {
+                    let res = await fetch(url.toString(), {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
                             'Accept': 'application/json',
+                            'X-Requested-With': 'XMLHttpRequest',
                             'X-CSRF-TOKEN': this.csrfToken,
                         },
-                        body: JSON.stringify({ offered_price: price }),
+                        body: JSON.stringify({
+                            offered_price: price,
+                            _token: this.csrfToken,
+                        }),
                     });
-                    const data = await res.json();
 
-                    jastiperNotify(data.message, data.success);
-                    if (data.success) await this.fetchFeed(true);
+                    // Auto-retry sekali jika token CSRF mismatch / kedaluwarsa (HTTP 419)
+                    if (res.status === 419) {
+                        try {
+                            const errData = await res.clone().json().catch(() => null);
+                            let newToken = errData && errData.csrf_token ? errData.csrf_token : null;
+                            if (!newToken) {
+                                const tr = await fetch('/csrf-token', { headers: { 'Accept': 'application/json' } });
+                                if (tr.ok) {
+                                    const td = await tr.json();
+                                    newToken = td && td.token ? td.token : null;
+                                }
+                            }
+                            if (newToken) {
+                                this.csrfToken = newToken;
+                                const metaCsrf = document.querySelector('meta[name="csrf-token"]');
+                                if (metaCsrf) metaCsrf.setAttribute('content', newToken);
+                                res = await fetch(url.toString(), {
+                                    method: 'POST',
+                                    headers: {
+                                        'Content-Type': 'application/json',
+                                        'Accept': 'application/json',
+                                        'X-Requested-With': 'XMLHttpRequest',
+                                        'X-CSRF-TOKEN': this.csrfToken,
+                                    },
+                                    body: JSON.stringify({
+                                        offered_price: price,
+                                        _token: this.csrfToken,
+                                    }),
+                                });
+                            }
+                        } catch (reErr) {
+                            console.warn('Auto-refresh CSRF token failed:', reErr);
+                        }
+                    }
+
+                    if (res.status === 419) {
+                        jastiperNotify('Sesi telah kedaluwarsa. Memuat ulang halaman...', false);
+                        setTimeout(() => window.location.reload(), 1500);
+                        return;
+                    }
+
+                    if (res.status === 401) {
+                        jastiperNotify('Sesi login telah berakhir. Mengalihkan ke halaman login...', false);
+                        setTimeout(() => window.location.href = '{{ route("login") }}', 1500);
+                        return;
+                    }
+
+                    const data = await res.json().catch(() => null);
+                    if (!data) {
+                        jastiperNotify('Gagal memproses respon server. Silakan coba lagi.', false);
+                        return;
+                    }
+
+                    const isSuccess = !!(data && data.success === true);
+                    jastiperNotify(data.message || (isSuccess ? 'Tawaran berhasil dikirim!' : 'Gagal mengirim tawaran.'), isSuccess);
+                    if (isSuccess) await this.fetchFeed(true);
                 } catch (e) {
                     jastiperNotify('Gagal mengirim tawaran. Coba lagi.', false);
                 } finally {
@@ -174,20 +652,79 @@
                 try {
                     const path = new URL(this.multiOfferUrl, window.location.origin).pathname;
                     const url = new URL(path, window.location.origin);
-                    const res = await fetch(url.toString(), {
+                    let res = await fetch(url.toString(), {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
                             'Accept': 'application/json',
+                            'X-Requested-With': 'XMLHttpRequest',
                             'X-CSRF-TOKEN': this.csrfToken,
                         },
-                        body: JSON.stringify({ order_ids: ids }),
+                        body: JSON.stringify({
+                            order_ids: ids,
+                            _token: this.csrfToken,
+                        }),
                     });
-                    const data = await res.json();
 
-                    jastiperNotify(data.message, data.success);
-                    this.selected = [];
-                    await this.fetchFeed(true);
+                    // Auto-retry sekali jika token CSRF mismatch / kedaluwarsa (HTTP 419)
+                    if (res.status === 419) {
+                        try {
+                            const errData = await res.clone().json().catch(() => null);
+                            let newToken = errData && errData.csrf_token ? errData.csrf_token : null;
+                            if (!newToken) {
+                                const tr = await fetch('/csrf-token', { headers: { 'Accept': 'application/json' } });
+                                if (tr.ok) {
+                                    const td = await tr.json();
+                                    newToken = td && td.token ? td.token : null;
+                                }
+                            }
+                            if (newToken) {
+                                this.csrfToken = newToken;
+                                const metaCsrf = document.querySelector('meta[name="csrf-token"]');
+                                if (metaCsrf) metaCsrf.setAttribute('content', newToken);
+                                res = await fetch(url.toString(), {
+                                    method: 'POST',
+                                    headers: {
+                                        'Content-Type': 'application/json',
+                                        'Accept': 'application/json',
+                                        'X-Requested-With': 'XMLHttpRequest',
+                                        'X-CSRF-TOKEN': this.csrfToken,
+                                    },
+                                    body: JSON.stringify({
+                                        order_ids: ids,
+                                        _token: this.csrfToken,
+                                    }),
+                                });
+                            }
+                        } catch (reErr) {
+                            console.warn('Auto-refresh CSRF token failed:', reErr);
+                        }
+                    }
+
+                    if (res.status === 419) {
+                        jastiperNotify('Sesi telah kedaluwarsa. Memuat ulang halaman...', false);
+                        setTimeout(() => window.location.reload(), 1500);
+                        return;
+                    }
+
+                    if (res.status === 401) {
+                        jastiperNotify('Sesi login telah berakhir. Mengalihkan ke halaman login...', false);
+                        setTimeout(() => window.location.href = '{{ route("login") }}', 1500);
+                        return;
+                    }
+
+                    const data = await res.json().catch(() => null);
+                    if (!data) {
+                        jastiperNotify('Gagal memproses respon server.', false);
+                        return;
+                    }
+
+                    const isSuccess = !!(data && data.success === true);
+                    jastiperNotify(data.message || (isSuccess ? 'Tawaran sekaligus berhasil dikirim!' : 'Gagal mengirim tawaran sekaligus.'), isSuccess);
+                    if (isSuccess) {
+                        this.selected = [];
+                        await this.fetchFeed(true);
+                    }
                 } catch (e) {
                     jastiperNotify('Gagal mengirim tawaran sekaligus. Coba lagi.', false);
                 } finally {
@@ -215,10 +752,13 @@
     x-data='jastiperDashboard({
         online: @json($jastiper->work_status !== "offline"),
         verified: @json($jastiper->verification_status === "approved"),
+        isCheckin: @json(!empty($jastiper->checkin_location)),
+        checkinLocation: @json($jastiper->checkin_location ?? ''),
         csrfToken: @json(csrf_token()),
         feedUrl: @json(route("jastiper.orders.feed")),
         offerUrlTemplate: @json(route("jastiper.orders.offer", ["id" => "__ID__"])),
         multiOfferUrl: @json(route("jastiper.orders.multi-offer")),
+        gpsStatusUrl: @json(route("jastiper.gps-status.update")),
     })'
 >
     <!-- Active Status Bar (Gojek Driver Status Banner) -->
@@ -232,20 +772,36 @@
                         {{ strtoupper(substr($jastiper->name, 0, 2)) }}
                     </div>
                     <!-- Indicator dot -->
-                    <span class="absolute bottom-0 right-0 w-3 h-3 rounded-full border border-slate-950 transition duration-150 {{ $jastiper->work_status !== 'offline' ? 'bg-emerald-500 animate-pulse' : 'bg-slate-500' }}"></span>
+                    <span class="absolute bottom-0 right-0 w-3 h-3 rounded-full border border-slate-950 transition duration-150"
+                          :class="!online ? 'bg-slate-500' : (!gpsEnabled ? 'bg-amber-400 animate-pulse' : 'bg-emerald-500 animate-pulse')"></span>
                 </div>
                 <div>
                     <h2 class="font-display font-extrabold text-sm text-white">{{ $jastiper->name }}</h2>
-                    <span class="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">{{ $jastiper->work_status !== 'offline' ? 'Menerima Order' : 'Istirahat (Offline)' }}</span>
+                    <span class="text-[10px] text-slate-400 font-bold uppercase tracking-wider block"
+                          x-text="!online ? 'Istirahat (Offline)' : (!gpsEnabled ? 'GPS Nonaktif (Tertunda)' : 'Menerima Order')">{{ $jastiper->work_status !== 'offline' ? 'Menerima Order' : 'Istirahat (Offline)' }}</span>
                 </div>
             </div>
 
             <!-- Toggle Online/Offline (form submit biasa, tidak bergantung JS) -->
             <div class="flex items-center gap-3">
-                <span class="text-[9px] font-black uppercase px-2.5 py-1 rounded-full tracking-wider transition border shadow-sm flex items-center gap-1.5 {{ $jastiper->work_status !== 'offline' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25' : 'bg-slate-800 text-slate-400 border-slate-700' }}">
-                    <span class="w-1.5 h-1.5 rounded-full {{ $jastiper->work_status !== 'offline' ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500' }}"></span>
-                    <span>{{ $jastiper->work_status !== 'offline' ? 'ONLINE' : 'OFFLINE' }}</span>
-                </span>
+                <template x-if="online && !gpsEnabled">
+                    <span class="text-[9px] font-black uppercase px-2.5 py-1 rounded-full tracking-wider transition border shadow-sm flex items-center gap-1.5 bg-amber-500/15 text-amber-400 border-amber-500/30">
+                        <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span>
+                        <span>GPS OFF</span>
+                    </span>
+                </template>
+                <template x-if="online && gpsEnabled">
+                    <span class="text-[9px] font-black uppercase px-2.5 py-1 rounded-full tracking-wider transition border shadow-sm flex items-center gap-1.5 bg-emerald-500/10 text-emerald-400 border-emerald-500/25">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                        <span>ONLINE</span>
+                    </span>
+                </template>
+                <template x-if="!online">
+                    <span class="text-[9px] font-black uppercase px-2.5 py-1 rounded-full tracking-wider transition border shadow-sm flex items-center gap-1.5 bg-slate-800 text-slate-400 border-slate-700">
+                        <span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span>
+                        <span>OFFLINE</span>
+                    </span>
+                </template>
 
                 <form action="{{ route('jastiper.work-status.update') }}" method="POST">
                     @csrf
@@ -268,6 +824,41 @@
                 </form>
             </div>
 
+        </div>
+    </div>
+
+    <!-- GPS Offline / Suspended Warning Banner (Option A: Soft Suspend) -->
+    <div x-show="!gpsEnabled && online" x-cloak 
+         x-transition:enter="transition ease-out duration-300"
+         x-transition:enter-start="opacity-0 -translate-y-2"
+         x-transition:enter-end="opacity-100 translate-y-0"
+         x-transition:leave="transition ease-in duration-200"
+         x-transition:leave-start="opacity-100 translate-y-0"
+         x-transition:leave-end="opacity-0 -translate-y-2"
+         class="bg-gradient-to-r from-amber-500 via-amber-500 to-orange-500 text-slate-950 px-4 py-2.5 shadow-md border-b-2 border-amber-600 sticky top-16 sm:static z-30"
+    >
+        <div class="max-w-md mx-auto flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-7 h-7 rounded-full bg-slate-950/15 flex items-center justify-center shrink-0">
+                    <svg class="w-4 h-4 text-slate-950 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+                    </svg>
+                </div>
+                <div class="min-w-0">
+                    <p class="font-display font-black text-[11px] tracking-tight uppercase flex items-center gap-1.5 leading-tight">
+                        <span>GPS Nonaktif / Hilang Sinyal</span>
+                        <span class="w-1.5 h-1.5 rounded-full bg-rose-600 animate-ping"></span>
+                    </p>
+                    <p class="text-[9.5px] font-medium opacity-90 truncate leading-tight mt-0.5" x-text="gpsErrorMsg || 'Nyalakan GPS HP untuk memuat & menerima orderan jastip terdekat.'"></p>
+                </div>
+            </div>
+            <button type="button" @click="checkGps(true)" 
+                    class="shrink-0 bg-slate-950 hover:bg-slate-850 text-white font-bold text-[9px] px-3 py-1.5 rounded-xl uppercase tracking-wider transition shadow-sm flex items-center gap-1.5 active:scale-95">
+                <svg class="w-3.5 h-3.5" :class="gpsChecking ? 'animate-spin' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                </svg>
+                <span x-text="gpsChecking ? 'Mengecek...' : 'Cek GPS'"></span>
+            </button>
         </div>
     </div>
 
@@ -315,7 +906,11 @@
             </div>
 
             <!-- Perf Metrics Grid -->
-            <div class="grid grid-cols-3 gap-2 border-t border-white/10 pt-4 mt-5 text-center">
+            <div class="grid grid-cols-4 gap-1.5 border-t border-white/10 pt-4 mt-5 text-center">
+                <div>
+                    <span class="text-[8px] font-bold text-rose-100 uppercase tracking-wide block">Minggu Ini</span>
+                    <span class="text-xs font-black block mt-0.5">Rp {{ number_format($weekEarnings ?? 0, 0, ',', '.') }}</span>
+                </div>
                 <div>
                     <span class="text-[8px] font-bold text-rose-100 uppercase tracking-wide block">Bulan Ini</span>
                     <span class="text-xs font-black block mt-0.5">Rp {{ number_format($monthEarnings, 0, ',', '.') }}</span>
@@ -337,80 +932,102 @@
             <div class="bg-white border border-slate-200/80 p-5 rounded-3xl shadow-sm space-y-3.5">
                 <div class="border-b border-slate-100 pb-2.5 flex justify-between items-center">
                     <div>
-                        <h3 class="font-display font-black text-xs text-slate-800 uppercase tracking-wider">Check-in Lokasi Belanja</h3>
-                        <p class="text-[9px] text-slate-400 mt-0.5">Kabarkan posisi Anda agar Customer dapat membooking Anda secara instan.</p>
+                        <h3 class="font-display font-black text-xs text-slate-800 uppercase tracking-wider">Check-in Wilayah & Radius Operasional</h3>
+                        <p class="text-[9px] text-slate-400 mt-0.5">Kabarkan posisi kecamatan Anda. Radius jangkauan otomatis seluas ~5 km (1 kecamatan) agar Customer dapat membooking Anda.</p>
                     </div>
-                    <span class="w-2.5 h-2.5 rounded-full {{ $jastiper->work_status !== 'offline' && $jastiper->checkin_location ? 'bg-emerald-500 animate-pulse' : 'bg-slate-350' }}"></span>
+                    <span class="w-2.5 h-2.5 rounded-full"
+                          :class="online && isCheckin && gpsEnabled ? 'bg-emerald-500 animate-pulse' : 'bg-slate-350'"></span>
                 </div>
 
-                @if ($jastiper->work_status === 'offline')
-                    <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-center">
-                        <p class="text-[10px] text-slate-500 font-semibold leading-normal">
-                            Silakan ubah status ke <b>"Tersedia"</b> atau <b>"Standby"</b> di bilah hitam atas untuk mengumumkan check-in lokasi belanja.
-                        </p>
-                    </div>
-                @else
-                    @if ($jastiper->checkin_location)
-                    <div class="bg-rose-50/50 border border-rose-100/60 p-3 rounded-2xl flex items-center justify-between gap-4">
-                        <div class="flex items-start gap-2.5">
-                            <div class="p-1.5 bg-rose-100 text-rose-600 rounded-xl shrink-0">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
-                                </svg>
-                            </div>
-                            <div>
-                                <span class="text-[8px] text-rose-500 uppercase tracking-widest font-black block">Sedang Aktif di</span>
-                                <p class="text-xs font-black text-slate-800 mt-0.5">{{ $jastiper->checkin_location }}</p>
-                                <span class="text-[8px] text-slate-400 block mt-0.5">Sejak {{ $jastiper->checked_in_at ? $jastiper->checked_in_at->diffForHumans() : 'Baru saja' }}</span>
-                            </div>
-                        </div>
-                        <form action="{{ route('jastiper.checkin') }}" method="POST">
-                            @csrf
-                            <input type="hidden" name="action" value="checkout">
-                            <button type="submit" class="bg-slate-900 hover:bg-slate-850 text-white text-[9px] font-black px-4 py-2.5 rounded-xl uppercase tracking-wider transition shrink-0 shadow-sm">
-                                Check-out
-                            </button>
-                        </form>
-                    </div>
-                @else
-                    <form action="{{ route('jastiper.checkin') }}" method="POST" id="form-jastiper-checkin" class="space-y-3" x-data="{ location: 'Mie Gacoan Lowokwaru', customLocation: '' }">
-                        @csrf
-                        <input type="hidden" name="action" value="checkin">
-                        <input type="hidden" name="lat" id="checkin_lat">
-                        <input type="hidden" name="lng" id="checkin_lng">
+                <!-- Case 1: GPS Mati (Hanya tampil jika belum check-in) -->
+                <div x-show="!isCheckin && !gpsEnabled" x-cloak class="bg-amber-50 border border-amber-200/90 rounded-2xl p-4 text-center space-y-1.5 animate-fade-in">
+                    <p class="text-[10px] text-amber-950 font-black uppercase tracking-wide">⚠️ Check-in Dilepas (GPS Nonaktif)</p>
+                    <p class="text-[9.5px] text-amber-800/80 leading-normal max-w-[280px] mx-auto">
+                        Check-in lokasi Anda otomatis dilepas dari dashboard customer agar tidak terjadi salah booking saat GPS di HP Anda dimatikan.
+                    </p>
+                    <p class="text-[9px] text-amber-700 font-bold pt-0.5">Nyalakan GPS HP untuk kembali Online & check-in lokasi.</p>
+                </div>
 
-                        <div class="grid grid-cols-1 gap-3">
-                            <div>
-                                <label for="location_select" class="block text-[9px] font-bold text-slate-400 uppercase tracking-wider mb-1">Pilih Lokasi Populer</label>
-                                <select id="location_select" name="location_name_select" x-model="location" class="w-full bg-[#F3F4F6] border border-slate-200 text-slate-750 px-3.5 py-2.5 rounded-xl text-[11px] font-semibold focus:outline-none focus:bg-white focus:border-rose-500 transition duration-150">
-                                    <option value="Mie Gacoan Lowokwaru">Mie Gacoan Lowokwaru (Malang)</option>
-                                    <option value="Starbucks Ijen">Starbucks Ijen (Malang)</option>
-                                    <option value="Matos (Malang Town Square)">Matos (Malang)</option>
-                                    <option value="Lippo Plaza Sidoarjo">Lippo Plaza (Sidoarjo)</option>
-                                    <option value="Alun-Alun Sidoarjo">Alun-Alun (Sidoarjo)</option>
-                                    <option value="Tunjungan Plaza Surabaya">Tunjungan Plaza (Surabaya)</option>
-                                    <option value="Pasar Besar Malang">Pasar Besar Malang</option>
-                                    <option value="Bakso Bakar Pak Man">Bakso Bakar Pak Man</option>
-                                    <option value="custom">-- Tulis Kustom --</option>
-                                </select>
-                            </div>
+                <!-- Case 2: Offline Manual (Hanya tampil jika belum check-in) -->
+                <div x-show="!isCheckin && !online && gpsEnabled" x-cloak class="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-center">
+                    <p class="text-[10px] text-slate-500 font-semibold leading-normal">
+                        Silakan ubah status ke <b>"Tersedia"</b> atau <b>"Standby"</b> di bilah hitam atas untuk mengumumkan check-in lokasi belanja.
+                    </p>
+                </div>
 
-                            <div x-show="location === 'custom'">
-                                <label for="location_custom" class="block text-[9px] font-bold text-slate-400 uppercase tracking-wider mb-1">Nama Tempat Kustom</label>
-                                <input type="text" id="location_custom" name="location_name_custom" x-model="customLocation" placeholder="Misal: Indomaret Veteran..." class="w-full bg-[#F3F4F6] border border-slate-200 text-slate-750 px-3.5 py-2.5 rounded-xl text-[11px] font-semibold focus:outline-none focus:bg-white focus:border-rose-500 transition duration-150">
-                            </div>
-                        </div>
-
-                        <button type="submit" class="w-full bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-[10px] py-3.5 rounded-2xl transition uppercase tracking-wider shadow-sm flex items-center justify-center gap-1.5">
-                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
+                <!-- Case 3: Sedang Check-in Aktif (SELALU TAMPIL saat isCheckin true) -->
+                <div x-show="isCheckin" x-cloak class="bg-rose-50/50 border border-rose-100/60 p-3.5 rounded-2xl flex items-center justify-between gap-4">
+                    <div class="flex items-start gap-2.5 min-w-0">
+                        <div class="p-2 bg-rose-100 text-rose-600 rounded-xl shrink-0 mt-0.5">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
                             </svg>
-                            <span>Umumkan Check-in Saya</span>
+                        </div>
+                        <div class="min-w-0">
+                            <span class="text-[8px] text-rose-500 uppercase tracking-widest font-black block">Sedang Aktif di</span>
+                            <p class="text-xs font-black text-slate-800 mt-0.5 truncate" x-text="checkinLocation || @json($jastiper->checkin_location ?? '-')"></p>
+                            <div class="flex items-center gap-2 mt-1 flex-wrap">
+                                <span class="inline-flex items-center gap-1 text-[8px] font-bold text-emerald-600 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                                    Radius: {{ number_format($jastiper->radius_km ?? 5.0, 1) }} KM (~1 Kecamatan)
+                                </span>
+                                <span class="text-[8px] text-slate-400">Aktif Terdeteksi</span>
+                            </div>
+                        </div>
+                    </div>
+                    <form action="{{ route('jastiper.checkin') }}" method="POST" id="form-jastiper-checkout" @submit.prevent="submitCheckout()" class="shrink-0">
+                        @csrf
+                        <input type="hidden" name="checkin_action" value="checkout">
+                        <button type="submit" 
+                                :disabled="checkoutLoading"
+                                class="bg-slate-900 hover:bg-slate-850 disabled:opacity-75 text-white text-[9px] font-black px-4 py-2.5 rounded-xl uppercase tracking-wider transition shrink-0 shadow-sm cursor-pointer flex items-center gap-1.5">
+                            <template x-if="!checkoutLoading">
+                                <span>Check-out</span>
+                            </template>
+                            <template x-if="checkoutLoading">
+                                <span class="flex items-center gap-1">
+                                    <svg class="animate-spin h-3.5 w-3.5 text-white" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg>
+                                    <span>...</span>
+                                </span>
+                            </template>
                         </button>
                     </form>
-                @endif
-                @endif
+                </div>
+
+                <!-- Case 4: Form Check-in Baru (Online + GPS Aktif + Belum Check-in) -->
+                <div x-show="!isCheckin && online && gpsEnabled" x-cloak>
+                    <form action="{{ route('jastiper.checkin') }}" method="POST" id="form-jastiper-checkin" class="space-y-3" @submit.prevent="submitCheckin()">
+                        @csrf
+                        <input type="hidden" name="checkin_action" value="checkin">
+                        <input type="hidden" name="lat" id="checkin_lat" value="{{ $jastiper->current_lat ?? '' }}">
+                        <input type="hidden" name="lng" id="checkin_lng" value="{{ $jastiper->current_lng ?? '' }}">
+                        <input type="hidden" name="radius_km" value="5.0">
+
+                        <button type="button" 
+                                @click="submitCheckin()" 
+                                :disabled="checkinLoading" 
+                                class="w-full bg-rose-600 hover:bg-rose-700 disabled:opacity-75 text-white font-extrabold text-[11px] py-4 rounded-2xl transition uppercase tracking-wider shadow-sm flex items-center justify-center gap-2 cursor-pointer">
+                            <template x-if="!checkinLoading">
+                                <div class="flex items-center gap-2">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
+                                    </svg>
+                                    <span>Umumkan Check-in</span>
+                                </div>
+                            </template>
+                            <template x-if="checkinLoading">
+                                <div class="flex items-center gap-2">
+                                    <svg class="animate-spin -ml-1 mr-2 h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
+                                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+                                    </svg>
+                                    <span>Mendeteksi Lokasi & Check-in...</span>
+                                </div>
+                            </template>
+                        </button>
+                    </form>
+                </div>
             </div>
         @endif
 
@@ -443,7 +1060,7 @@
 
         <!-- Sengketa / Komplain Sedang Diinvestigasi -->
         @if(isset($disputedOrders) && $disputedOrders->isNotEmpty())
-            <div class="bg-amber-50 border-2 border-amber-300 p-4 sm:p-5 rounded-3xl shadow-sm space-y-3">
+            <div id="disputed-orders-section" class="bg-amber-50 border-2 border-amber-300 p-4 sm:p-5 rounded-3xl shadow-sm space-y-3">
                 <div class="flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2 text-amber-900">
                         <span class="text-xl">⚠️</span>
@@ -505,18 +1122,19 @@
 
         <!-- Order Aktif Anda (Active Orders) -->
         @if($activeOrders->isNotEmpty())
-            <div class="bg-white border border-slate-200/80 p-5 rounded-3xl shadow-sm space-y-4">
+            <div id="active-orders-section" class="bg-white border border-slate-200/80 p-5 rounded-3xl shadow-sm space-y-4">
                 <h3 class="font-display font-black text-xs text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                     <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
                     <span>Order Aktif Anda ({{ $activeOrders->count() }})</span>
                 </h3>
                 <div class="space-y-3">
                     @foreach($activeOrders as $active)
-                        <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3 text-left">
+                        <div id="active-order-{{ $active->id }}" data-status="{{ $active->status }}" class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3 text-left">
                             <div class="flex justify-between items-start border-b border-slate-200/60 pb-2.5 gap-2">
                                 <div>
                                     @php
                                         $statusLabels = [
+                                            'menunggu_pembayaran' => 'Menunggu Pembayaran',
                                             'deal' => 'Deal Terbentuk',
                                             'diproses' => 'Sedang Diproses',
                                             'barang_diambil' => 'Barang Diambil',
@@ -524,7 +1142,9 @@
                                             'tiba_tujuan' => 'Tiba di Tujuan',
                                         ];
                                         $label = $statusLabels[$active->status] ?? $active->status;
-                                        $colorClass = $active->status === 'deal' ? 'bg-sky-55 text-sky-600 border border-sky-200' : 'bg-emerald-55 text-emerald-600 border border-emerald-200';
+                                        $colorClass = $active->status === 'menunggu_pembayaran'
+                                            ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                            : ($active->status === 'deal' ? 'bg-sky-55 text-sky-600 border border-sky-200' : 'bg-emerald-55 text-emerald-600 border border-emerald-200');
                                     @endphp
                                     <span class="text-[8px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider {{ $colorClass }}">
                                         {{ $label }}
@@ -636,6 +1256,7 @@
                                         @foreach($active->multi_stops as $sIdx => $st)
                                             @php
                                                 $isCompleted = ($st['status'] ?? '') === 'completed';
+                                                $isDeparted = in_array($st['status'] ?? '', ['menuju_lokasi', 'otw_belanja']);
                                                 $stopNum = $st['stop_number'] ?? ($sIdx + 1);
                                                 $isActiveNow = false;
                                                 if (!$isCompleted && !$firstPendingFound) {
@@ -668,9 +1289,13 @@
                                                                     Lihat Foto
                                                                 </button>
                                                             @endif
+                                                        @elseif($isDeparted)
+                                                            <span class="inline-block text-[8.5px] font-black text-amber-700 bg-amber-100 px-2 py-0.5 rounded-md uppercase animate-pulse">
+                                                                Menuju Toko
+                                                            </span>
                                                         @elseif($isActiveNow)
                                                             <span class="inline-block text-[8.5px] font-black text-rose-700 bg-rose-100 px-2 py-0.5 rounded-md uppercase animate-pulse">
-                                                                Aktif Belanja
+                                                                Siap Belanja
                                                             </span>
                                                         @else
                                                             <span class="inline-block text-[8.5px] font-bold text-slate-400 bg-slate-200/80 px-1.5 py-0.5 rounded-md uppercase">
@@ -682,19 +1307,37 @@
 
                                                 @if($isActiveNow && in_array($active->status, ['diproses', 'barang_diambil']))
                                                     <div class="mt-2 pt-2 border-t border-rose-100">
-                                                        <button type="button" 
-                                                            @click="$dispatch('open-proof-modal', { 
-                                                                orderId: {{ $active->id }}, 
-                                                                status: 'stop_completed', 
-                                                                title: 'Foto Bukti Stop #{{ $stopNum }}: {{ addslashes($st['name'] ?? 'Toko') }}', 
-                                                                subtitle: 'Ambil/unggah foto barang belanjaan atau nota fisik di toko ini sebelum lanjut ke titik berikutnya.',
-                                                                buttonText: 'Konfirmasi Stop Selesai & Lanjut',
-                                                                actionUrl: '{{ route('jastiper.orders.stop.complete', [$active->id, $stopNum]) }}'
-                                                            })"
-                                                            class="w-full bg-rose-600 hover:bg-rose-700 active:scale-95 text-white font-black text-[9px] py-2 rounded-xl transition uppercase tracking-wide flex items-center justify-center gap-1.5 shadow-xs cursor-pointer">
-                                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                                                            <span>Upload Foto & Selesaikan Stop #{{ $stopNum }}</span>
-                                                        </button>
+                                                        @if(!$isDeparted)
+                                                            <!-- Tahap 1: Pencet 'Ambil Barang' menandakan jastiper jalan dulu ke tempat -->
+                                                            <form action="{{ route('jastiper.orders.stop.start', [$active->id, $stopNum]) }}" method="POST">
+                                                                @csrf
+                                                                <button type="submit" class="w-full bg-amber-500 hover:bg-amber-600 active:scale-95 text-white font-black text-[9px] py-2 rounded-xl transition uppercase tracking-wide flex items-center justify-center gap-1.5 shadow-xs cursor-pointer">
+                                                                    <span>🚶</span>
+                                                                    <span>Ambil Barang (Menuju Toko Stop #{{ $stopNum }})</span>
+                                                                </button>
+                                                            </form>
+                                                        @else
+                                                            <!-- Tahap 2: Sudah jalan ke tempat, baru upload foto bukti pembelian -->
+                                                            <div class="space-y-1.5">
+                                                                <div class="flex items-center justify-between text-[8px] font-bold text-amber-800 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-lg">
+                                                                    <span>🛵 Sedang OTW ke Toko</span>
+                                                                    <span class="text-slate-400 font-mono">{{ !empty($st['started_at']) ? \Carbon\Carbon::parse($st['started_at'])->format('H:i') . ' WIB' : 'Berangkat' }}</span>
+                                                                </div>
+                                                                <button type="button" 
+                                                                    @click="$dispatch('open-proof-modal', { 
+                                                                        orderId: {{ $active->id }}, 
+                                                                        status: 'stop_completed', 
+                                                                        title: 'Foto Bukti Stop #{{ $stopNum }}: {{ addslashes($st['name'] ?? 'Toko') }}', 
+                                                                        subtitle: 'Ambil/unggah foto barang belanjaan atau nota fisik di toko ini sebelum lanjut ke titik berikutnya.',
+                                                                        buttonText: 'Konfirmasi Stop Selesai & Lanjut',
+                                                                        actionUrl: '{{ route('jastiper.orders.stop.complete', [$active->id, $stopNum]) }}'
+                                                                    })"
+                                                                    class="w-full bg-rose-600 hover:bg-rose-700 active:scale-95 text-white font-black text-[9px] py-2 rounded-xl transition uppercase tracking-wide flex items-center justify-center gap-1.5 shadow-xs cursor-pointer">
+                                                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                                                                    <span>Upload Foto & Selesaikan Stop #{{ $stopNum }}</span>
+                                                                </button>
+                                                            </div>
+                                                        @endif
                                                     </div>
                                                 @endif
                                             </div>
@@ -704,7 +1347,7 @@
                             @endif
                             
                             <!-- Bukti Foto Lapangan Jika Sudah Ada -->
-                            @if($active->pickup_photo || $active->delivery_photo)
+                            @if($active->pickup_photo || $active->delivery_photo || $active->receipt_photo)
                                 <div class="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 space-y-2 text-[9px]">
                                     @if($active->pickup_photo)
                                         <div class="flex items-center justify-between">
@@ -725,11 +1368,34 @@
                                             <div class="flex items-center gap-2 min-w-0">
                                                 <img src="{{ Storage::url($active->delivery_photo) }}" alt="Foto Tiba" class="w-7 h-7 rounded-lg object-cover border border-slate-300 shrink-0">
                                                 <div class="min-w-0">
-                                                    <span class="font-bold text-slate-800 block truncate">Bukti Serah Terima</span>
+                                                    <span class="font-bold text-slate-800 block truncate">Bukti Pesanan Diantar Selesai</span>
                                                     <span class="text-slate-400 font-mono text-[8.5px] block">{{ $active->delivery_time ? $active->delivery_time->format('H:i') . ' WIB' : 'Tercatat' }}</span>
                                                 </div>
                                             </div>
-                                            <button type="button" @click="$dispatch('open-image-lightbox', { url: '{{ Storage::url($active->delivery_photo) }}', title: 'Bukti Serah Terima di Tujuan' })" class="text-emerald-600 font-bold hover:underline shrink-0 text-[9px]">
+                                            <button type="button" @click="$dispatch('open-image-lightbox', { url: '{{ Storage::url($active->delivery_photo) }}', title: 'Bukti Pesanan Diantar Selesai' })" class="text-emerald-600 font-bold hover:underline shrink-0 text-[9px]">
+                                                Lihat
+                                            </button>
+                                        </div>
+                                    @endif
+                                    @if($active->receipt_photo)
+                                        <div class="flex items-center justify-between pt-1.5 border-t border-slate-200/70">
+                                            <div class="flex items-center gap-2 min-w-0">
+                                                <img src="{{ Storage::url($active->receipt_photo) }}" alt="Foto Nota Akhir" class="w-7 h-7 rounded-lg object-cover border border-amber-300 shrink-0">
+                                                <div class="min-w-0">
+                                                    <span class="font-bold text-slate-800 block truncate">Foto Nota Akhir Toko</span>
+                                                    @if($active->actual_items_total !== null)
+                                                        <span class="text-amber-700 font-mono font-bold text-[8.5px] block">
+                                                            Nota: Rp{{ number_format((float) $active->actual_items_total, 0, ',', '.') }}
+                                                            @if($active->settlement_type === 'cash_addition')
+                                                                (+Cash Rp{{ number_format((float) $active->price_difference, 0, ',', '.') }})
+                                                            @elseif($active->settlement_type === 'refund')
+                                                                (Kembali Rp{{ number_format(abs((float) $active->price_difference), 0, ',', '.') }})
+                                                            @endif
+                                                        </span>
+                                                    @endif
+                                                </div>
+                                            </div>
+                                            <button type="button" @click="$dispatch('open-image-lightbox', { url: '{{ Storage::url($active->receipt_photo) }}', title: 'Foto Nota Akhir Toko' })" class="text-amber-600 font-bold hover:underline shrink-0 text-[9px]">
                                                 Lihat
                                             </button>
                                         </div>
@@ -739,7 +1405,25 @@
 
                             <!-- Action button to update status -->
                             <div class="pt-1 flex gap-2">
-                                @if($active->status === 'deal')
+                                @if($active->status === 'menunggu_pembayaran')
+                                    <div class="w-full bg-amber-50 border border-amber-200/90 text-amber-900 rounded-xl p-3 text-center space-y-2">
+                                        <div class="flex items-center justify-center gap-1.5 font-extrabold text-[10px] uppercase tracking-wider text-amber-800">
+                                            <span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+                                            <span>Menunggu Pembayaran Customer</span>
+                                        </div>
+                                        <p class="text-[9px] text-amber-700 leading-snug">
+                                            Tawaran Anda sudah dipilih! Mohon tunggu sampai customer menyelesaikan pembayaran sebelum mulai berbelanja.
+                                        </p>
+                                        <div class="pt-0.5">
+                                            <button type="button" 
+                                                    @click="window.location.reload()" 
+                                                    class="inline-flex items-center gap-1.5 text-[9px] font-bold text-amber-800 bg-amber-100 hover:bg-amber-200 active:scale-95 border border-amber-300 px-3 py-1.5 rounded-xl transition cursor-pointer shadow-2xs">
+                                                <svg class="w-3 h-3 text-amber-700 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg>
+                                                <span>Cek Status Pembayaran (Refresh)</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                @elseif($active->status === 'deal')
                                     <form action="{{ route('jastiper.orders.start-process', $active->id) }}" method="POST" class="w-full">
                                         @csrf
                                         <button type="submit" class="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold text-[9px] py-2.5 rounded-xl transition uppercase tracking-wide shadow-sm text-center block focus:outline-none">
@@ -765,19 +1449,37 @@
                                             </div>
                                         @endif
                                     @else
-                                        <button type="button" 
-                                            @click="$dispatch('open-proof-modal', { 
-                                                orderId: {{ $active->id }}, 
-                                                status: 'barang_diambil', 
-                                                title: 'Foto Bukti Pengambilan Barang', 
-                                                subtitle: 'Ambil foto barang belanjaan atau struk fisik toko sebelum memulai pengantaran.',
-                                                buttonText: 'Konfirmasi Barang Diambil',
-                                                actionUrl: '{{ route('jastiper.orders.update-status', $active->id) }}'
-                                            })"
-                                            class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[9px] py-2.5 rounded-xl transition uppercase tracking-wide shadow-sm flex items-center justify-center gap-1.5 focus:outline-none cursor-pointer">
-                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                                            <span>Konfirmasi Barang Diambil</span>
-                                        </button>
+                                        @if(!$active->hasStartedPickup())
+                                            <!-- Tahap 1: Pencet 'Ambil Barang' sebelum upload foto -->
+                                            <form action="{{ route('jastiper.orders.start-pickup', $active->id) }}" method="POST" class="w-full">
+                                                @csrf
+                                                <button type="submit" class="w-full bg-amber-500 hover:bg-amber-600 active:scale-95 text-white font-black text-[9px] py-2.5 rounded-xl transition uppercase tracking-wide shadow-sm flex items-center justify-center gap-1.5 focus:outline-none cursor-pointer">
+                                                    <span>🚶</span>
+                                                    <span>Ambil Barang (Menuju Toko)</span>
+                                                </button>
+                                            </form>
+                                        @else
+                                            <!-- Tahap 2: Sedang jalan ke toko, baru upload foto bukti pembelian -->
+                                            <div class="space-y-1.5 w-full">
+                                                <div class="flex items-center justify-between text-[8px] font-bold text-amber-800 bg-amber-50 border border-amber-200/80 px-2 py-1 rounded-lg">
+                                                    <span>🛵 Sedang OTW ke Toko</span>
+                                                    <span class="text-slate-400 font-mono">{{ $active->pickup_started_at ? $active->pickup_started_at->format('H:i') . ' WIB' : 'Berangkat' }}</span>
+                                                </div>
+                                                <button type="button" 
+                                                    @click="$dispatch('open-proof-modal', { 
+                                                        orderId: {{ $active->id }}, 
+                                                        status: 'barang_diambil', 
+                                                        title: 'Foto Bukti Pengambilan Barang', 
+                                                        subtitle: 'Ambil foto barang belanjaan atau struk fisik toko sebelum memulai pengantaran.',
+                                                        buttonText: 'Konfirmasi Barang Diambil',
+                                                        actionUrl: '{{ route('jastiper.orders.update-status', $active->id) }}'
+                                                    })"
+                                                    class="w-full bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold text-[9px] py-2.5 rounded-xl transition uppercase tracking-wide shadow-sm flex items-center justify-center gap-1.5 focus:outline-none cursor-pointer">
+                                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                                                    <span>Upload Foto & Konfirmasi Barang Diambil</span>
+                                                </button>
+                                            </div>
+                                        @endif
                                     @endif
                                 @elseif($active->status === 'barang_diambil')
                                     <form action="{{ route('jastiper.orders.update-status', $active->id) }}" method="POST" class="w-full">
@@ -788,22 +1490,53 @@
                                         </button>
                                     </form>
                                 @elseif($active->status === 'sedang_diantar')
+                                    @php $needsReceiptProof = $active->requiresReceiptProofOnDelivery(); @endphp
                                     <button type="button" 
                                         @click="$dispatch('open-proof-modal', { 
                                             orderId: {{ $active->id }}, 
                                             status: 'tiba_tujuan', 
-                                            title: 'Foto Bukti Serah Terima Paket', 
-                                            subtitle: 'Ambil foto paket di lokasi tujuan atau serah terima dengan penerima.',
+                                            title: '{{ $needsReceiptProof ? 'Bukti Antar Selesai & Nota Akhir (2 Foto)' : 'Foto Bukti Serah Terima Paket' }}', 
+                                            subtitle: '{{ $needsReceiptProof ? 'Wajib lampirkan 2 foto (pesanan diantar selesai + nota akhir toko) serta nominal nota akhir.' : 'Ambil foto paket di lokasi tujuan atau serah terima dengan penerima.' }}',
                                             buttonText: 'Konfirmasi Tiba di Tujuan',
-                                            actionUrl: '{{ route('jastiper.orders.update-status', $active->id) }}'
+                                            actionUrl: '{{ route('jastiper.orders.update-status', $active->id) }}',
+                                            requiresReceipt: {{ $needsReceiptProof ? 'true' : 'false' }},
+                                            prepaidItemsTotal: {{ (float) $active->prepaid_items_total }}
                                         })"
                                         class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[9px] py-2.5 rounded-xl transition uppercase tracking-wide shadow-sm flex items-center justify-center gap-1.5 focus:outline-none cursor-pointer">
                                         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                                        <span>Konfirmasi Tiba di Tujuan</span>
+                                        <span>{{ $needsReceiptProof ? 'Upload 2 Foto (Antar & Nota) • Tiba' : 'Konfirmasi Tiba di Tujuan' }}</span>
                                     </button>
                                 @elseif($active->status === 'tiba_tujuan')
-                                    <div class="w-full bg-gray-200 text-gray-500 font-bold text-[9px] py-2.5 rounded-xl uppercase tracking-wide shadow-sm text-center block">
-                                        Menunggu Konfirmasi Customer
+                                    @php $summary = $active->settlement_summary; @endphp
+                                    <div class="w-full {{ ($summary['status'] ?? '') === 'disputed' ? 'bg-rose-50 border-rose-200 text-rose-900' : 'bg-emerald-50 border-emerald-200 text-emerald-900' }} border rounded-xl p-2.5 space-y-1 text-center shadow-2xs">
+                                        <div class="flex items-center justify-center gap-1.5 font-black text-[9.5px] uppercase tracking-wide {{ ($summary['status'] ?? '') === 'disputed' ? 'text-rose-800' : 'text-emerald-800' }}">
+                                            <span>{{ ($summary['status'] ?? '') === 'disputed' ? '⚠️' : '📍' }}</span>
+                                            <span>
+                                                @if($summary && $summary['status'] === 'disputed')
+                                                    Nota Akhir Ditolak Customer (Ditinjau Admin)
+                                                @elseif($summary)
+                                                    Menunggu ACC Nota Akhir oleh Customer
+                                                @else
+                                                    Paket Tiba di Tujuan (Menunggu Konfirmasi Customer)
+                                                @endif
+                                            </span>
+                                        </div>
+                                        @if($summary)
+                                            <p class="text-[8.5px] font-bold {{ $summary['type'] === 'cash_addition' ? 'text-rose-700' : ($summary['type'] === 'refund' ? 'text-amber-700' : 'text-emerald-700') }}">
+                                                Nota Akhir: Rp{{ number_format($summary['actual_items_total'], 0, ',', '.') }}
+                                                @if($summary['type'] === 'cash_addition')
+                                                    • Penambahan Cash +Rp{{ number_format($summary['abs_difference'], 0, ',', '.') }}
+                                                @elseif($summary['type'] === 'refund')
+                                                    • Dikembalikan ke Customer Rp{{ number_format($summary['abs_difference'], 0, ',', '.') }}
+                                                @else
+                                                    • Sesuai Estimasi
+                                                @endif
+                                            </p>
+                                        @else
+                                            <p class="text-[8.5px] text-emerald-700 leading-snug">
+                                                Foto serah terima telah diverifikasi. Saldo pembayaran akan otomatis dicairkan ke dompet Anda setelah customer mengonfirmasi penerimaan barang.
+                                            </p>
+                                        @endif
                                     </div>
                                 @endif
                             </div>
@@ -895,8 +1628,12 @@
         <div class="bg-white border border-slate-200/80 p-5 rounded-3xl shadow-sm space-y-4">
             <div class="border-b border-slate-100 pb-3 flex justify-between items-center">
                 <h3 class="font-display font-black text-xs text-slate-800 uppercase tracking-wider">Permintaan Order Terdekat</h3>
-                <span class="text-[9px] font-bold bg-emerald-50 text-emerald-600 border border-emerald-100 px-2.5 py-0.5 rounded-full" x-show="online && loading">Memuat...</span>
-                <span class="text-[9px] font-bold bg-emerald-50 text-emerald-600 border border-emerald-100 px-2.5 py-0.5 rounded-full" x-show="online && !loading">Mencari...</span>
+                <span class="text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-200 px-2.5 py-0.5 rounded-full flex items-center gap-1" x-show="online && !gpsEnabled" x-cloak>
+                    <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+                    <span>GPS Nonaktif (Tertunda)</span>
+                </span>
+                <span class="text-[9px] font-bold bg-emerald-50 text-emerald-600 border border-emerald-100 px-2.5 py-0.5 rounded-full" x-show="online && gpsEnabled && loading" x-cloak>Memuat...</span>
+                <span class="text-[9px] font-bold bg-emerald-50 text-emerald-600 border border-emerald-100 px-2.5 py-0.5 rounded-full" x-show="online && gpsEnabled && !loading" x-cloak>Mencari...</span>
             </div>
 
             @if ($jastiper->work_status === 'offline')
@@ -923,7 +1660,7 @@
                 @else
                     <!-- Direct Request Bookings List (server-rendered, khusus untuk jastiper ini) -->
                     @if($directOrders->isNotEmpty())
-                        <div class="space-y-3">
+                        <div id="direct-orders-section" class="space-y-3">
                             <h4 class="font-display font-black text-[10px] text-rose-600 uppercase tracking-wider flex items-center gap-1.5">
                                 <span class="relative flex h-2 w-2">
                                     <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-450 opacity-75"></span>
@@ -935,7 +1672,7 @@
                                 <span>Booking Langsung Khusus Untuk Anda</span>
                             </h4>
                             @foreach($directOrders as $direct)
-                                <div class="bg-rose-50/50 border border-rose-200/70 rounded-2xl p-4 space-y-3 relative overflow-hidden">
+                                <div id="direct-order-{{ $direct->id }}" class="bg-rose-50/50 border border-rose-200/70 rounded-2xl p-4 space-y-3 relative overflow-hidden">
                                     <div class="flex justify-between items-start border-b border-rose-100 pb-2.5">
                                         <div>
                                             <span class="text-[8px] font-black bg-rose-650 text-rose-600 border border-rose-200 px-2.5 py-0.5 rounded-full uppercase tracking-wider">Direct Request</span>
@@ -1007,6 +1744,31 @@
                         <hr class="border-slate-100 my-4">
                     @endif
 
+                    <!-- State: GPS Nonaktif / Ditangguhkan Sementara (Opsi A) -->
+                    <div x-show="!gpsEnabled" x-cloak class="bg-amber-50/90 border border-amber-200/80 rounded-2xl p-5 text-center flex flex-col items-center justify-center space-y-2.5 animate-fade-in">
+                        <div class="w-12 h-12 bg-amber-100 text-amber-700 rounded-full flex items-center justify-center shadow-inner">
+                            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/>
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/>
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3l18 18"/>
+                            </svg>
+                        </div>
+                        <div>
+                            <h4 class="font-display font-black text-xs text-amber-950 uppercase tracking-wide">Pencarian Order Baru Ditangguhkan</h4>
+                            <p class="text-[10px] text-amber-800/80 max-w-[260px] leading-relaxed mx-auto mt-1" x-text="gpsErrorMsg || 'Sistem tidak dapat mendeteksi koordinat Anda karena GPS HP dimatikan atau sinyal hilang.'"></p>
+                            <p class="text-[9px] text-amber-700 font-semibold mt-1">Nyalakan Lokasi / GPS di HP Anda untuk memuat orderan terdekat.</p>
+                        </div>
+                        <button type="button" @click="checkGps(true)" 
+                                class="bg-amber-600 hover:bg-amber-700 text-white font-bold text-[9px] px-4 py-2 rounded-xl uppercase tracking-wider shadow-sm flex items-center gap-1.5 transition active:scale-95">
+                            <svg class="w-3.5 h-3.5" :class="gpsChecking ? 'animate-spin' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                            </svg>
+                            <span x-text="gpsChecking ? 'Mengecek GPS...' : 'Cek Sinyal GPS Sekarang'"></span>
+                        </button>
+                    </div>
+
+                    <!-- Feed Aktif (Tampil hanya saat GPS Aktif) -->
+                    <div x-show="gpsEnabled" class="space-y-4">
                         {{-- Selama online: filter kategori + feed real-time (Alpine) --}}
                         @php
                             $feedCategories = [
@@ -1068,6 +1830,9 @@
                                                 <div class="flex items-center gap-1.5 flex-wrap">
                                                     <span class="text-[8px] font-black bg-rose-50 text-rose-600 border border-rose-100 px-2 py-0.5 rounded-full uppercase tracking-wider" x-text="order.category_label"></span>
                                                     <span class="text-[8px] font-bold text-slate-400" x-text="order.distance_km + ' KM'"></span>
+                                                    <template x-if="order.is_radius_expanded">
+                                                        <span class="text-[8px] font-black bg-sky-50 text-sky-700 border border-sky-200 px-2 py-0.5 rounded-full uppercase tracking-wider animate-pulse">📡 Jangkauan Diperluas (+5 KM)</span>
+                                                    </template>
                                                     <template x-if="order.merchant_name">
                                                         <span class="text-[8px] font-black bg-slate-900 text-white px-2 py-0.5 rounded-full uppercase tracking-wider" x-text="'🏬 ' + order.merchant_name"></span>
                                                     </template>
@@ -1210,6 +1975,7 @@
                                 </div>
                             </template>
                         </div>
+                    </div>
                 @endif
             </div>
             @endif
@@ -1278,7 +2044,7 @@
         </div>
     </div>
 
-    <!-- Modal Ambil Foto Bukti Pengambilan / Pengantaran Barang -->
+    <!-- Modal Ambil Foto Bukti Pengambilan / Pengantaran Barang (+ Nota Akhir untuk Toko Non-Mitra) -->
     <div x-data="{
             proofModalOpen: false,
             orderId: null,
@@ -1287,12 +2053,31 @@
             subtitle: '',
             buttonText: '',
             actionUrl: '',
+            requiresReceipt: false,
+            prepaidItemsTotal: 0,
+            actualItemsTotal: '',
+            actualItemsDisplay: '',
             photoPreview: null,
             photoFile: null,
+            receiptPreview: null,
+            receiptFile: null,
             isSubmitting: false,
             isCompressing: false,
             compressStatus: '',
             errorMessage: null,
+            formatRp(val) {
+                const n = Math.round(Number(val || 0));
+                return 'Rp' + n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+            },
+            onActualAmountInput(e) {
+                const raw = (e.target.value || '').replace(/[^0-9]/g, '');
+                this.actualItemsTotal = raw;
+                this.actualItemsDisplay = raw ? raw.replace(/\B(?=(\d{3})+(?!\d))/g, '.') : '';
+            },
+            get priceDifference() {
+                if (this.actualItemsTotal === '') return null;
+                return Number(this.actualItemsTotal) - Number(this.prepaidItemsTotal || 0);
+            },
             openModal(data) {
                 this.orderId = data.orderId;
                 this.status = data.status || '';
@@ -1300,47 +2085,63 @@
                 this.subtitle = data.subtitle || 'Ambil atau pilih foto barang/struk.';
                 this.buttonText = data.buttonText || 'Konfirmasi & Kirim';
                 this.actionUrl = data.actionUrl;
+                this.requiresReceipt = Boolean(data.requiresReceipt);
+                this.prepaidItemsTotal = Number(data.prepaidItemsTotal || 0);
+                this.actualItemsTotal = this.requiresReceipt && this.prepaidItemsTotal > 0 ? String(Math.round(this.prepaidItemsTotal)) : '';
+                this.actualItemsDisplay = this.actualItemsTotal ? this.actualItemsTotal.replace(/\B(?=(\d{3})+(?!\d))/g, '.') : '';
                 this.photoPreview = null;
                 this.photoFile = null;
+                this.receiptPreview = null;
+                this.receiptFile = null;
                 this.isSubmitting = false;
                 this.isCompressing = false;
                 this.compressStatus = '';
                 this.errorMessage = null;
-                const cam = document.getElementById('camera_proof_input');
-                if (cam) cam.value = '';
-                const gal = document.getElementById('gallery_proof_input');
-                if (gal) gal.value = '';
+                ['camera_proof_input', 'gallery_proof_input', 'camera_receipt_input', 'gallery_receipt_input'].forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el) el.value = '';
+                });
                 this.proofModalOpen = true;
             },
             closeModal() {
                 if (this.isSubmitting) return;
                 this.proofModalOpen = false;
             },
-            async handleFileSelect(event) {
+            async handleFileSelect(event, target = 'photo') {
                 const file = event.target.files && event.target.files[0];
                 if (!file) return;
 
                 this.errorMessage = null;
                 this.isCompressing = true;
-                this.compressStatus = 'Mengoptimalkan foto kamera...';
+                this.compressStatus = target === 'receipt' ? 'Mengoptimalkan foto nota...' : 'Mengoptimalkan foto kamera...';
 
                 try {
-                    // Jika tipe bukan image atau format HEIC/HEIF mentah, fallback langsung
+                    let chosenFile = file;
+                    let chosenPreview = null;
                     if (!file.type || !file.type.startsWith('image/')) {
-                        this.photoFile = file;
-                        this.photoPreview = URL.createObjectURL(file);
-                        this.isCompressing = false;
-                        return;
+                        chosenPreview = URL.createObjectURL(file);
+                    } else {
+                        const compressed = await this.compressImage(file, 1920, 1920, 0.85);
+                        chosenFile = compressed.file;
+                        chosenPreview = compressed.previewUrl;
                     }
-
-                    // Kompresi client-side via HTML5 Canvas (max 1920x1920, JPEG quality 0.85)
-                    const compressed = await this.compressImage(file, 1920, 1920, 0.85);
-                    this.photoFile = compressed.file;
-                    this.photoPreview = compressed.previewUrl;
+                    if (target === 'receipt') {
+                        this.receiptFile = chosenFile;
+                        this.receiptPreview = chosenPreview;
+                    } else {
+                        this.photoFile = chosenFile;
+                        this.photoPreview = chosenPreview;
+                    }
                 } catch (err) {
                     console.warn('Canvas compression fallback to raw file:', err);
-                    this.photoFile = file;
-                    this.photoPreview = URL.createObjectURL(file);
+                    const url = URL.createObjectURL(file);
+                    if (target === 'receipt') {
+                        this.receiptFile = file;
+                        this.receiptPreview = url;
+                    } else {
+                        this.photoFile = file;
+                        this.photoPreview = url;
+                    }
                 } finally {
                     this.isCompressing = false;
                     this.compressStatus = '';
@@ -1394,25 +2195,47 @@
                     reader.readAsDataURL(file);
                 });
             },
-            removePhoto() {
-                this.photoPreview = null;
-                this.photoFile = null;
+            removePhoto(target = 'photo') {
+                if (target === 'receipt') {
+                    this.receiptPreview = null;
+                    this.receiptFile = null;
+                    ['camera_receipt_input', 'gallery_receipt_input'].forEach(id => {
+                        const el = document.getElementById(id);
+                        if (el) el.value = '';
+                    });
+                } else {
+                    this.photoPreview = null;
+                    this.photoFile = null;
+                    ['camera_proof_input', 'gallery_proof_input'].forEach(id => {
+                        const el = document.getElementById(id);
+                        if (el) el.value = '';
+                    });
+                }
                 this.errorMessage = null;
                 this.isCompressing = false;
-                const cam = document.getElementById('camera_proof_input');
-                if (cam) cam.value = '';
-                const gal = document.getElementById('gallery_proof_input');
-                if (gal) gal.value = '';
             },
             async submitProof() {
                 if (this.isSubmitting || this.isCompressing) return;
 
                 if (!this.photoFile && !this.photoPreview) {
-                    this.errorMessage = 'Silakan ambil foto dengan kamera atau pilih dari galeri terlebih dahulu.';
+                    this.errorMessage = 'Silakan lampirkan foto pesanan terlebih dahulu.';
                     if (window.jastiperNotify) {
                         window.jastiperNotify(this.errorMessage, false);
                     }
                     return;
+                }
+
+                if (this.requiresReceipt) {
+                    if (!this.receiptFile && !this.receiptPreview) {
+                        this.errorMessage = 'Wajib melampirkan foto nota akhir toko (Foto ke-2).';
+                        if (window.jastiperNotify) window.jastiperNotify(this.errorMessage, false);
+                        return;
+                    }
+                    if (this.actualItemsTotal === '' || isNaN(Number(this.actualItemsTotal)) || Number(this.actualItemsTotal) < 0) {
+                        this.errorMessage = 'Wajib mengisi nominal total pada nota akhir toko.';
+                        if (window.jastiperNotify) window.jastiperNotify(this.errorMessage, false);
+                        return;
+                    }
                 }
 
                 this.isSubmitting = true;
@@ -1426,6 +2249,12 @@
                     }
                     if (this.photoFile) {
                         formData.append('photo', this.photoFile, this.photoFile.name || 'proof.jpg');
+                    }
+                    if (this.requiresReceipt) {
+                        if (this.receiptFile) {
+                            formData.append('receipt_photo', this.receiptFile, this.receiptFile.name || 'receipt.jpg');
+                        }
+                        formData.append('actual_items_total', this.actualItemsTotal);
                     }
 
                     const response = await fetch(this.actionUrl, {
@@ -1508,7 +2337,21 @@
                 <input type="file" 
                     id="gallery_proof_input"
                     accept="image/*,.heic,.heif,image/heic,image/heif" 
-                    @change="handleFileSelect($event)" 
+                    @change="handleFileSelect($event, 'photo')" 
+                    class="sr-only">
+
+                <input type="file" 
+                    id="camera_receipt_input"
+                    name="receipt_photo"
+                    accept="image/*" 
+                    capture="environment" 
+                    @change="handleFileSelect($event, 'receipt')" 
+                    class="sr-only">
+
+                <input type="file" 
+                    id="gallery_receipt_input"
+                    accept="image/*,.heic,.heif,image/heic,image/heif" 
+                    @change="handleFileSelect($event, 'receipt')" 
                     class="sr-only">
 
                 <!-- Alert Error jika ada -->
@@ -1516,6 +2359,12 @@
                     <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-bold flex items-start gap-2">
                         <span class="text-xs shrink-0">⚠️</span>
                         <span x-text="errorMessage" class="leading-tight"></span>
+                    </div>
+                </template>
+
+                <template x-if="requiresReceipt">
+                    <div class="px-2.5 py-2 rounded-xl bg-amber-50 border border-amber-200/80 text-[10px] text-amber-900 font-bold">
+                        1️⃣ Foto Pesanan Diantar Selesai
                     </div>
                 </template>
 
@@ -1564,16 +2413,16 @@
                 <!-- Image Preview setelah Foto Terpilih -->
                 <template x-if="photoPreview && !isCompressing">
                     <div class="space-y-2">
-                        <div class="relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-900 h-44 flex items-center justify-center shadow-inner">
+                        <div class="relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-900 h-36 flex items-center justify-center shadow-inner">
                             <img :src="photoPreview" class="w-full h-full object-cover" alt="Preview Foto Bukti">
-                            <button type="button" @click="removePhoto()" class="absolute top-2 right-2 w-7 h-7 rounded-full bg-slate-900/80 text-white flex items-center justify-center hover:bg-slate-900 transition cursor-pointer shadow-md">
+                            <button type="button" @click="removePhoto('photo')" class="absolute top-2 right-2 w-7 h-7 rounded-full bg-slate-900/80 text-white flex items-center justify-center hover:bg-slate-900 transition cursor-pointer shadow-md">
                                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
                             </button>
                         </div>
                         <div class="flex items-center justify-between text-[9.5px] px-1">
                             <span class="text-emerald-600 font-bold flex items-center gap-1">
                                 <svg class="w-3.5 h-3.5 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
-                                Foto Siap & Optimal
+                                Foto Pesanan Siap
                             </span>
                             <div class="flex items-center gap-2">
                                 <label for="camera_proof_input" class="text-slate-600 font-bold hover:underline cursor-pointer">
@@ -1588,10 +2437,77 @@
                     </div>
                 </template>
 
+                <!-- FOTO 2 & NOMINAL NOTA AKHIR (Khusus Toko Tidak Terdaftar) -->
+                <template x-if="requiresReceipt">
+                    <div class="pt-2 border-t border-slate-100 space-y-2.5">
+                        <div class="px-2.5 py-2 rounded-xl bg-amber-50 border border-amber-200/80 text-[10px] text-amber-900 font-bold">
+                            2️⃣ Foto Nota Akhir Toko & Nominal Belanja
+                        </div>
+
+                        <template x-if="!receiptPreview && !isCompressing">
+                            <div class="grid grid-cols-2 gap-2">
+                                <label for="camera_receipt_input" class="bg-amber-600 hover:bg-amber-700 text-white rounded-xl p-3 text-center cursor-pointer text-[10px] font-black transition">
+                                    📷 Kamera Nota
+                                </label>
+                                <label for="gallery_receipt_input" class="bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 rounded-xl p-3 text-center cursor-pointer text-[10px] font-bold transition">
+                                    🖼️ Galeri Nota
+                                </label>
+                            </div>
+                        </template>
+
+                        <template x-if="receiptPreview && !isCompressing">
+                            <div class="space-y-1.5">
+                                <div class="relative rounded-2xl overflow-hidden border border-amber-200 bg-slate-900 h-32 flex items-center justify-center shadow-inner">
+                                    <img :src="receiptPreview" class="w-full h-full object-cover" alt="Preview Foto Nota Akhir">
+                                    <button type="button" @click="removePhoto('receipt')" class="absolute top-2 right-2 w-7 h-7 rounded-full bg-slate-900/80 text-white flex items-center justify-center hover:bg-slate-900 transition cursor-pointer shadow-md">
+                                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                                    </button>
+                                </div>
+                                <span class="text-[9.5px] text-emerald-600 font-bold block px-1">✓ Foto Nota Akhir Siap</span>
+                            </div>
+                        </template>
+
+                        <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
+                            <div class="flex items-center justify-between text-[10px]">
+                                <span class="text-slate-500 font-medium">Sudah Dibayar Customer (Awal):</span>
+                                <span class="font-black text-slate-800" x-text="formatRp(prepaidItemsTotal)"></span>
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-extrabold text-slate-700 uppercase tracking-wider mb-1">
+                                    Total Nominal Nota Akhir Toko (Rp) *
+                                </label>
+                                <div class="relative">
+                                    <span class="absolute left-3 top-2.5 text-xs font-bold text-slate-500">Rp</span>
+                                    <input type="text"
+                                        inputmode="numeric"
+                                        x-model="actualItemsDisplay"
+                                        @input="onActualAmountInput($event)"
+                                        placeholder="Masukkan total sesuai foto nota"
+                                        class="w-full bg-white border border-slate-300 rounded-xl pl-9 pr-3 py-2 text-xs font-black text-slate-900 focus:border-amber-500 outline-none">
+                                </div>
+                            </div>
+                            <template x-if="priceDifference !== null">
+                                <div class="px-2.5 py-2 rounded-xl text-[10px] font-bold"
+                                     :class="priceDifference > 0 ? 'bg-rose-50 text-rose-700 border border-rose-200' : (priceDifference < 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-700 border border-slate-200')">
+                                    <span x-show="priceDifference > 0">
+                                        Penambahan Harga Tunai (Cash): +<span x-text="formatRp(priceDifference)"></span> (ditagih tunai saat serah terima, menunggu ACC customer)
+                                    </span>
+                                    <span x-show="priceDifference < 0">
+                                        Dikembalikan ke Customer: <span x-text="formatRp(Math.abs(priceDifference))"></span> (otomatis masuk dompet customer setelah ACC)
+                                    </span>
+                                    <span x-show="priceDifference === 0">
+                                        Nominal Nota Akhir Sesuai Estimasi (Rp0 selisih)
+                                    </span>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </template>
+
                 <!-- Submit Buttons -->
                 <div class="pt-2 space-y-2 shrink-0">
                     <button type="submit" 
-                        :disabled="isSubmitting || isCompressing || (!photoFile && !photoPreview)"
+                        :disabled="isSubmitting || isCompressing || (!photoFile && !photoPreview) || (requiresReceipt && ((!receiptFile && !receiptPreview) || actualItemsTotal === ''))"
                         class="w-full bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white text-[10px] font-black py-3 rounded-xl uppercase tracking-wider transition flex items-center justify-center gap-2 shadow-sm cursor-pointer">
                         <svg x-show="isSubmitting" class="animate-spin w-3.5 h-3.5 text-white" fill="none" viewBox="0 0 24 24">
                             <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
@@ -1658,12 +2574,33 @@
 
 <script>
     document.addEventListener('DOMContentLoaded', () => {
+        // Auto open chat if open_chat URL param is provided
+        const urlParams = new URLSearchParams(window.location.search);
+        const openChatId = urlParams.get('open_chat');
+        if (openChatId) {
+            setTimeout(() => {
+                window.dispatchEvent(new CustomEvent('open-chat', {
+                    detail: { orderId: parseInt(openChatId), orderLabel: 'Pesanan #' + openChatId }
+                }));
+            }, 400);
+        }
+
+        window.openOrderChat = function(orderId, orderLabel) {
+            window.dispatchEvent(new CustomEvent('open-chat', {
+                detail: { orderId: parseInt(orderId), orderLabel: orderLabel || ('Pesanan #' + orderId) }
+            }));
+        };
+
         let map;
         let marker;
         let circle;
 
-        let currentLat = parseFloat(@json($jastiper->current_lat ?? -7.9839));
-        let currentLng = parseFloat(@json($jastiper->current_lng ?? 112.6214));
+        @php
+            $initialLat = $jastiper->current_lat ?? $jastiper->wilayah?->center_coordinates['lat'] ?? -7.9839;
+            $initialLng = $jastiper->current_lng ?? $jastiper->wilayah?->center_coordinates['lng'] ?? 112.6214;
+        @endphp
+        let currentLat = parseFloat(@json($initialLat));
+        let currentLng = parseFloat(@json($initialLng));
         let currentRadius = parseFloat(@json($jastiper->radius_km ?? 5.00));
 
         function initDashMap() {
@@ -1717,14 +2654,94 @@
             }).addTo(map);
 
             if (navigator.geolocation) {
-                navigator.geolocation.getCurrentPosition(pos => {
+                const sendLocationUpdate = async (pos) => {
+                    const lat = pos.coords.latitude;
+                    const lng = pos.coords.longitude;
+                    window.jastiperCurrentGps = { lat, lng };
+                    window.lastGeofenceCheckAt = Date.now();
+
                     const latEl = document.getElementById('checkin_lat');
                     const lngEl = document.getElementById('checkin_lng');
                     if (latEl && lngEl) {
-                        latEl.value = pos.coords.latitude;
-                        lngEl.value = pos.coords.longitude;
+                        latEl.value = lat;
+                        lngEl.value = lng;
                     }
-                }, () => {}, { timeout: 5000, maximumAge: 60000 });
+
+                    if (marker) {
+                        marker.setLatLng([lat, lng]);
+                    }
+                    if (circle) {
+                        circle.setLatLng([lat, lng]);
+                    }
+
+                    // Dispatch GPS active status
+                    window.dispatchEvent(new CustomEvent('gps-status-changed', {
+                        detail: { enabled: true, coords: { lat, lng } }
+                    }));
+
+                    try {
+                        const res = await fetch('{{ route("jastiper.location.update") }}', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '{{ csrf_token() }}',
+                                'Accept': 'application/json'
+                            },
+                            body: JSON.stringify({ lat, lng })
+                        });
+                        if (res.ok) {
+                            const data = await res.json();
+                            if (data.auto_checked_out) {
+                                window.jastiperNotify('⚠️ ' + data.message, false);
+                                setTimeout(() => window.location.reload(), 1500);
+                            }
+                        }
+                    } catch (e) {
+                        console.warn('GPS location ping error:', e);
+                    }
+                };
+
+                const handleLocationError = (err) => {
+                    let msg = 'Sinyal GPS tidak aktif atau belum diizinkan.';
+                    let isTimeout = false;
+                    if (err && err.code === 1) {
+                        msg = 'Akses lokasi ditolak browser. Izinkan lokasi untuk menerima order.';
+                    } else if (err && err.code === 2) {
+                        msg = 'GPS di HP Anda tidak aktif / dimatikan. Harap nyalakan Lokasi di HP.';
+                    } else if (err && err.code === 3) {
+                        msg = 'Pencarian sinyal GPS timeout. Menunggu sinyal lokasi...';
+                        isTimeout = true;
+                    }
+                    console.warn('GPS location tracking error:', err);
+                    if (marker) {
+                        marker.closePopup();
+                    }
+                    if (circle) {
+                        circle.setStyle({ color: '#e11d48', fillColor: '#f43f5e' });
+                    }
+                    if (!isTimeout) {
+                        window.dispatchEvent(new CustomEvent('gps-status-changed', {
+                            detail: { enabled: false, error: msg, isTimeout: false }
+                        }));
+                    }
+                };
+
+                navigator.geolocation.getCurrentPosition(sendLocationUpdate, handleLocationError, { timeout: 8000, maximumAge: 30000, enableHighAccuracy: true });
+
+                // Watch position untuk deteksi instan saat GPS dinyalakan/dimatikan di HP
+                try {
+                    navigator.geolocation.watchPosition(sendLocationUpdate, handleLocationError, { timeout: 15000, maximumAge: 30000, enableHighAccuracy: true });
+                } catch (e) {
+                    console.warn('watchPosition error:', e);
+                }
+
+                if (isCheckin) {
+                    // Saat sedang check-in, pantau perpindahan posisi setiap 3 menit (180.000 ms)
+                    setInterval(() => {
+                        if (document.hidden) return;
+                        navigator.geolocation.getCurrentPosition(sendLocationUpdate, handleLocationError, { timeout: 10000, maximumAge: 60000 });
+                    }, 3 * 60 * 1000);
+                }
             }
 
             setTimeout(() => {

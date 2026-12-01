@@ -98,15 +98,14 @@ class MerchantHppMarkupPricingTest extends TestCase
         $this->assertEquals(15.0, app(TariffService::class)->getMerchantMarkupPercent());
     }
 
-    public function test_merchant_can_create_product_with_hpp_and_auto_markup()
+    public function test_merchant_can_create_product_with_selling_price_and_background_net_cut()
     {
         Setting::set('merchant_markup_percent', 10);
         $this->actingAs($this->merchant, 'merchant');
 
         $response = $this->post(route('merchant.products.store'), [
-            'pricing_mode' => 'hpp',
-            'hpp_price' => '20.000',
-            'discount_hpp_price' => '15.000',
+            'estimated_price' => '20.000',
+            'discount_price' => '15.000',
             'name' => 'Paket Ayam Krispi HPP',
             'category' => 'Makanan',
             'description' => 'Ayam krispi lezat',
@@ -118,24 +117,26 @@ class MerchantHppMarkupPricingTest extends TestCase
 
         $product = Product::where('name', 'Paket Ayam Krispi HPP')->first();
         $this->assertNotNull($product);
-        $this->assertEquals(20000, $product->hpp_price);
-        $this->assertEquals(15000, $product->discount_hpp_price);
-        $this->assertTrue($product->is_auto_markup);
 
-        // 20.000 + 10% = 22.000
-        $this->assertEquals(22000, $product->estimated_price);
-        // 15.000 + 10% = 16.500
-        $this->assertEquals(16500, $product->discount_price);
-        $this->assertEquals(15000, $product->effective_hpp_price);
-        $this->assertEquals(16500, $product->effective_price);
+        // Harga tayang ke customer sama persis dengan inputan merchant
+        $this->assertEquals(20000, $product->estimated_price);
+        $this->assertEquals(15000, $product->discount_price);
+        $this->assertEquals(15000, $product->final_price);
+
+        // Untung bersih merchant dihitung di belakang layar: harga jual dikurangi potongan markup 10%
+        // 20.000 - 10% = 18.000
+        $this->assertEquals(18000, $product->hpp_price);
+        // 15.000 - 10% = 13.500
+        $this->assertEquals(13500, $product->discount_hpp_price);
+        $this->assertEquals(13500, $product->effective_hpp_price);
     }
 
-    public function test_merchant_can_create_product_with_manual_pricing_mode()
+    public function test_merchant_can_create_product_without_discount()
     {
+        Setting::set('merchant_markup_percent', 10);
         $this->actingAs($this->merchant, 'merchant');
 
         $response = $this->post(route('merchant.products.store'), [
-            'pricing_mode' => 'manual',
             'estimated_price' => '25.000',
             'name' => 'Kopi Manual Price',
             'category' => 'Minuman',
@@ -147,9 +148,11 @@ class MerchantHppMarkupPricingTest extends TestCase
 
         $product = Product::where('name', 'Kopi Manual Price')->first();
         $this->assertNotNull($product);
-        $this->assertFalse($product->is_auto_markup);
         $this->assertEquals(25000, $product->estimated_price);
-        $this->assertEquals(25000, $product->hpp_price); // fallback hpp
+        $this->assertEquals(25000, $product->final_price);
+        // 25.000 - 10% = 22.500
+        $this->assertEquals(22500, $product->hpp_price);
+        $this->assertEquals(22500, $product->effective_hpp_price);
     }
 
     public function test_catalog_checkout_calculates_hpp_and_merchant_markup_profit()
@@ -160,9 +163,9 @@ class MerchantHppMarkupPricingTest extends TestCase
             'merchant_id' => $this->merchant->id,
             'name' => 'Menu Uji Markup',
             'category' => 'Makanan',
-            'hpp_price' => 20000,
-            'estimated_price' => 22000,
-            'is_auto_markup' => true,
+            'hpp_price' => 18000,
+            'estimated_price' => 20000,
+            'is_auto_markup' => false,
             'is_available' => true,
         ]);
 
@@ -173,8 +176,8 @@ class MerchantHppMarkupPricingTest extends TestCase
             $product->id => [
                 'id' => $product->id,
                 'name' => $product->name,
-                'price' => 22000,
-                'hpp_price' => 20000,
+                'price' => 20000,
+                'hpp_price' => 18000,
                 'markup_per_item' => 2000,
                 'quantity' => 2,
                 'notes' => 'Pedas sedang',
@@ -200,14 +203,14 @@ class MerchantHppMarkupPricingTest extends TestCase
 
         $order = Order::latest('id')->first();
         $this->assertNotNull($order);
-        // 2 items * Rp 2.000 = Rp 4.000 markup platform
+        // 2 items * Rp 2.000 (10% dari Rp 20.000) = Rp 4.000 markup platform
         $this->assertEquals(4000, $order->merchant_markup_profit);
 
         $item = $order->items->first();
         $this->assertNotNull($item);
-        $this->assertEquals(20000, $item->hpp_price);
+        $this->assertEquals(18000, $item->hpp_price);
         $this->assertEquals(4000, $item->markup_amount);
-        $this->assertEquals(22000, $item->estimated_price);
+        $this->assertEquals(20000, $item->estimated_price);
     }
 
     public function test_order_completion_distributes_hpp_to_jastiper_and_keeps_markup_in_platform()
@@ -215,12 +218,22 @@ class MerchantHppMarkupPricingTest extends TestCase
         Setting::set('platform_commission_percent', 10);
         Setting::set('merchant_markup_percent', 10);
 
+        // Merchant baru/belum disetel (Case 2: Toko Baru / Belum Aktif, talangan kasir jastiper)
+        $unconfiguredMerchant = Merchant::create([
+            'name' => 'Warung Baru Kustom',
+            'type' => 'food',
+            'address' => 'Jl. Kustom No. 1',
+            'is_active' => false,
+            'email' => null,
+            'password' => null,
+        ]);
+
         // Order dengan ongkir Rp 20.000 dan belanja 2x Rp 22.000 (total DP Rp 44.000, HPP Rp 40.000, markup Rp 4.000)
         $order = Order::create([
             'order_number' => 'ORD-TEST-HPP-1',
             'customer_id' => $this->customer->id,
             'jastiper_id' => $this->jastiper->id,
-            'merchant_id' => $this->merchant->id,
+            'merchant_id' => $unconfiguredMerchant->id,
             'wilayah_id' => $this->wilayah->id,
             'category' => 'toko-kirim',
             'weight_category' => 'ringan',
@@ -258,7 +271,7 @@ class MerchantHppMarkupPricingTest extends TestCase
         // Markup barang tercatat Rp 4.000
         $this->assertEquals(4000, $komisi->item_markup_amount);
 
-        // Jastiper mendapat:
+        // Pada Case 2 (toko belum disetel/talangan manual), Jastiper mendapat:
         // 1. Bersih ongkir: Rp 20.000 - Rp 2.000 = Rp 18.000
         // 2. Reimbursement belanja modal toko (HPP): Rp 44.000 - Rp 4.000 markup = Rp 40.000
         // Total masuk ke wallet jastiper = Rp 58.000

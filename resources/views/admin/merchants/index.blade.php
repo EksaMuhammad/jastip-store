@@ -68,15 +68,65 @@
                 </div>
                 @endif
 
+                <!-- KPI & Ringkasan Keuangan Saldo Merchant -->
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <!-- Card 1: Total Saldo Seluruh Merchant -->
+                    <div class="bg-gradient-to-br from-emerald-500/10 via-white to-white border border-emerald-300 rounded-2xl p-3.5 sm:p-4 shadow-2xs flex items-center justify-between">
+                        <div>
+                            <span class="text-[9px] font-black uppercase tracking-wider text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full">
+                                Saldo Merchant
+                            </span>
+                            <p class="text-[11px] text-slate-500 font-bold uppercase tracking-wider mt-1.5">Total Saldo Seluruh Toko</p>
+                            <p class="text-xl sm:text-2xl font-black text-slate-900 mt-0.5">Rp{{ number_format($totalMerchantBalance, 0, ',', '.') }}</p>
+                            <p class="text-[10px] text-slate-400 mt-0.5">Belum ditarik mitra</p>
+                        </div>
+                        <div class="w-10 h-10 rounded-xl bg-emerald-500 text-white flex items-center justify-center text-lg shadow-sm shadow-emerald-500/20">
+                            💰
+                        </div>
+                    </div>
+
+                    <!-- Card 2: Merchant Aktif (Non-Tunai) -->
+                    <div class="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4 shadow-2xs flex items-center justify-between">
+                        <div>
+                            <span class="text-[9px] font-black uppercase tracking-wider text-blue-800 bg-blue-50 px-2 py-0.5 rounded-full">
+                                Sistem Otomatis
+                            </span>
+                            <p class="text-[11px] text-slate-500 font-bold uppercase tracking-wider mt-1.5">Toko Non-Tunai</p>
+                            <p class="text-xl sm:text-2xl font-black text-slate-900 mt-0.5">{{ $totalActiveMerchants }} <span class="text-xs font-semibold text-slate-400">Toko</span></p>
+                            <p class="text-[10px] text-slate-400 mt-0.5">Tanpa talangan kasir</p>
+                        </div>
+                        <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-lg">
+                            🛍️
+                        </div>
+                    </div>
+
+                    <!-- Card 3: Total Seluruh Merchant -->
+                    <div class="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4 shadow-2xs flex items-center justify-between">
+                        <div>
+                            <span class="text-[9px] font-black uppercase tracking-wider text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">
+                                Database Toko
+                            </span>
+                            <p class="text-[11px] text-slate-500 font-bold uppercase tracking-wider mt-1.5">Total Mitra Toko</p>
+                            <p class="text-xl sm:text-2xl font-black text-slate-900 mt-0.5">{{ $merchants->total() }} <span class="text-xs font-semibold text-slate-400">Toko</span></p>
+                            <p class="text-[10px] text-slate-400 mt-0.5">Terdaftar di sistem</p>
+                        </div>
+                        <div class="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center text-lg">
+                            🏪
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Merchants List -->
-                <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+                <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
                     <table class="w-full text-left">
                         <thead class="bg-slate-50 border-b border-slate-200">
                             <tr>
                                 <th class="px-5 py-3 text-[10px] font-black text-slate-500 uppercase tracking-wider">Merchant / Toko</th>
-                                <th class="px-5 py-3 text-[10px] font-black text-slate-500 uppercase tracking-wider">Bidang Usaha</th>
-                                <th class="px-5 py-3 text-[10px] font-black text-slate-500 uppercase tracking-wider">Akun Login Mitra</th>
-                                <th class="px-5 py-3 text-[10px] font-black text-slate-500 uppercase tracking-wider">Produk Toko</th>
+                                <th class="px-5 py-3 text-[10px] font-black text-slate-500 uppercase tracking-wider">Bidang</th>
+                                <th class="px-5 py-3 text-[10px] font-black text-slate-500 uppercase tracking-wider">Tipe Kasir</th>
+                                <th class="px-5 py-3 text-[10px] font-black text-slate-500 uppercase tracking-wider">Saldo Toko</th>
+                                <th class="px-5 py-3 text-[10px] font-black text-slate-500 uppercase tracking-wider">Akun Login</th>
+                                <th class="px-5 py-3 text-[10px] font-black text-slate-500 uppercase tracking-wider">Produk</th>
                                 <th class="px-5 py-3 text-[10px] font-black text-slate-500 uppercase tracking-wider">Status</th>
                                 <th class="px-5 py-3 text-[10px] font-black text-slate-500 uppercase tracking-wider text-right">Aksi</th>
                             </tr>
@@ -84,27 +134,47 @@
                         <tbody class="divide-y divide-slate-100">
                             @forelse($merchants as $m)
                                 <tr>
-                                    <td class="px-5 py-4">
-                                        <div class="flex items-center gap-4">
+                                    <td class="px-5 py-3.5">
+                                        <div class="flex items-center gap-3">
                                             @if($m->image)
-                                                <img src="{{ $m->image }}" class="w-12 h-12 rounded-xl object-cover bg-slate-100">
+                                                <img src="{{ $m->image }}" class="w-10 h-10 rounded-xl object-cover bg-slate-100">
                                             @else
-                                                <div class="w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center font-black text-slate-400">
+                                                <div class="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center font-black text-slate-400 text-xs">
                                                     {{ strtoupper(substr($m->name, 0, 2)) }}
                                                 </div>
                                             @endif
                                             <div>
-                                                <p class="text-sm font-bold text-slate-800">{{ $m->name }}</p>
-                                                <p class="text-[10px] text-slate-400 max-w-[200px] truncate">{{ $m->address }}</p>
+                                                <p class="text-xs font-bold text-slate-800">{{ $m->name }}</p>
+                                                <p class="text-[10px] text-slate-400 max-w-[180px] truncate">{{ $m->address }}</p>
                                             </div>
                                         </div>
                                     </td>
-                                    <td class="px-5 py-4">
+                                    <td class="px-5 py-3.5">
                                         @if($m->type == 'food')
-                                            <span class="px-2.5 py-1 rounded-full bg-orange-100 text-orange-700 text-[9px] font-bold uppercase tracking-widest">Kuliner (Food)</span>
+                                            <span class="px-2 py-0.5 rounded-full bg-orange-100 text-orange-700 text-[9px] font-bold uppercase tracking-widest">Kuliner</span>
                                         @else
-                                            <span class="px-2.5 py-1 rounded-full bg-blue-100 text-blue-700 text-[9px] font-bold uppercase tracking-widest">Minimarket (Mart)</span>
+                                            <span class="px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 text-[9px] font-bold uppercase tracking-widest">Mart</span>
                                         @endif
+                                    </td>
+                                    <td class="px-5 py-3.5 whitespace-nowrap">
+                                        @if($m->isConfiguredAndActive())
+                                            <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black uppercase tracking-wider">
+                                                Non-Tunai
+                                            </span>
+                                        @else
+                                            <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-bold uppercase tracking-wider">
+                                                Talangan
+                                            </span>
+                                        @endif
+                                    </td>
+                                    <td class="px-5 py-3.5 whitespace-nowrap">
+                                        <p class="font-black text-xs text-slate-900">
+                                            Rp{{ number_format($m->wallet->balance ?? 0, 0, ',', '.') }}
+                                        </p>
+                                        <a href="{{ route('admin.merchants.transactions', $m->id) }}" class="text-[10px] font-bold text-emerald-600 hover:text-emerald-700 hover:underline inline-flex items-center gap-0.5">
+                                            <span>Mutasi</span>
+                                            <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
+                                        </a>
                                     </td>
                                     <td class="px-5 py-4">
                                         <div class="text-xs">
@@ -123,7 +193,11 @@
                                         @endif
                                     </td>
                                     <td class="px-5 py-4 text-right">
-                                        <div class="flex justify-end gap-2">
+                                        <div class="flex justify-end gap-1.5 items-center">
+                                            <a href="{{ route('admin.merchants.transactions', $m->id) }}" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 transition flex items-center gap-1 text-xs font-bold" title="Lihat Mutasi Saldo & Transaksi">
+                                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                                                <span>Mutasi</span>
+                                            </a>
                                             <a href="{{ route('admin.products.index', $m->id) }}" class="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 transition" title="Lihat Produk Toko">
                                                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 002-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path></svg>
                                             </a>
@@ -186,7 +260,17 @@
                 </div>
                 <div>
                     <label class="block text-xs font-bold text-slate-700 mb-1">Alamat Lokasi Toko <span class="text-rose-500">*</span></label>
-                    <textarea name="address" rows="2" required placeholder="Alamat lengkap lokasi toko untuk penjemputan jastiper..." class="w-full border border-slate-200 bg-white rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-slate-900 focus:outline-none"></textarea>
+                    <textarea name="address" rows="2" required placeholder="Alamat lengkap lokasi toko (termasuk nama kota/kabupaten)..." class="w-full border border-slate-200 bg-white rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-slate-900 focus:outline-none"></textarea>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="block text-[11px] font-bold text-slate-600 mb-1">Latitude (Opsional)</label>
+                        <input type="text" name="latitude" placeholder="Otomatis dari alamat" class="w-full border border-slate-200 bg-white rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-slate-900 focus:outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-bold text-slate-600 mb-1">Longitude (Opsional)</label>
+                        <input type="text" name="longitude" placeholder="Otomatis dari alamat" class="w-full border border-slate-200 bg-white rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-slate-900 focus:outline-none">
+                    </div>
                 </div>
             </div>
 
@@ -251,6 +335,16 @@
                     <label class="block text-xs font-bold text-slate-700 mb-1">Alamat Lokasi Toko <span class="text-rose-500">*</span></label>
                     <textarea name="address" id="edit_address" rows="2" required class="w-full border border-slate-200 bg-white rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-slate-900 focus:outline-none"></textarea>
                 </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="block text-[11px] font-bold text-slate-600 mb-1">Latitude (Opsional)</label>
+                        <input type="text" name="latitude" id="edit_latitude" placeholder="Otomatis dari alamat" class="w-full border border-slate-200 bg-white rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-slate-900 focus:outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-bold text-slate-600 mb-1">Longitude (Opsional)</label>
+                        <input type="text" name="longitude" id="edit_longitude" placeholder="Otomatis dari alamat" class="w-full border border-slate-200 bg-white rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-slate-900 focus:outline-none">
+                    </div>
+                </div>
             </div>
 
             <div class="bg-slate-50 p-3.5 rounded-2xl border border-slate-100 space-y-3">
@@ -287,6 +381,8 @@
         document.getElementById('edit_name').value = merchant.name;
         document.getElementById('edit_type').value = merchant.type;
         document.getElementById('edit_address').value = merchant.address;
+        document.getElementById('edit_latitude').value = merchant.latitude || '';
+        document.getElementById('edit_longitude').value = merchant.longitude || '';
         document.getElementById('edit_email').value = merchant.email || '';
         document.getElementById('edit_phone_number').value = merchant.phone_number || '';
         document.getElementById('edit_is_active').checked = merchant.is_active;
